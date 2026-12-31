@@ -8,6 +8,7 @@ import {
   LiveHUDState,
   MatchSummary,
   PlayerProfile,
+  RosterPlayer,
   TeamSize,
 } from '../types';
 import { buildQonceArena, ArenaBuild } from './arena';
@@ -37,6 +38,8 @@ export interface EngineConfig {
   profile: PlayerProfile;
   world: HometownWorld;
   isTournamentFinal?: boolean;
+  selectedSquad?: RosterPlayer[];
+  selectedHeroId?: string;
 }
 
 type PlayerRole = 'keeper' | 'defender' | 'midfielder' | 'striker';
@@ -482,13 +485,23 @@ export class StreetFootballEngine {
       homeZ: number,
       jerseyNumber: number,
       idx: number,
+      appearance?: {
+        skinTone?: string;
+        hairColor?: string;
+        bootColor?: string;
+        playStyle?: string;
+      },
     ) => {
       const rig = createPlayerRig({
         primaryHex: team === 'home' ? homePrimary : awayPrimary,
         secondaryHex: team === 'home' ? homeSecondary : awaySecondary,
-        skinTone: isHero ? config.profile.skinTone : randSkin(idx + (team === 'away' ? 2 : 0)),
-        hairColor: isHero ? config.profile.hairColor : '#141210',
-        bootColor: isHero ? config.profile.bootColor : team === 'home' ? '#f2b72c' : '#e5e7eb',
+        skinTone:
+          appearance?.skinTone ||
+          (isHero ? config.profile.skinTone : randSkin(idx + (team === 'away' ? 2 : 0))),
+        hairColor: appearance?.hairColor || (isHero ? config.profile.hairColor : '#141210'),
+        bootColor:
+          appearance?.bootColor ||
+          (isHero ? config.profile.bootColor : team === 'home' ? '#f2b72c' : '#e5e7eb'),
         jerseyNumber,
         isUserHero: isHero,
         isKeeper: role === 'keeper',
@@ -497,8 +510,9 @@ export class StreetFootballEngine {
       rig.root.position.set(homeX, 0, homeZ);
       this.scene.add(rig.root);
 
+      const activeStyle = appearance?.playStyle || config.profile.playStyle;
       const styleBonus =
-        isHero && config.profile.playStyle === 'Speed Finisher' ? 1.07 : isHero ? 1.03 : 1.0;
+        isHero && activeStyle === 'Speed Finisher' ? 1.07 : isHero ? 1.03 : 1.0;
 
       this.players.push({
         id,
@@ -530,23 +544,60 @@ export class StreetFootballEngine {
     const homeMates = config.homeClub.teammates;
     const awayMates = config.awayClub.teammates;
 
+    // Resolve optional user-selected squad cleanly onto existing formation slots
+    const squadPool = config.selectedSquad && config.selectedSquad.length > 0
+      ? config.selectedSquad.slice(0, is5v5 ? 5 : 3)
+      : null;
+
+    const assignedHero = squadPool
+      ? squadPool.find((p) => p.id === config.selectedHeroId) || squadPool[squadPool.length - 1]
+      : null;
+
+    // Ensure a dedicated AI keeper stays in goal so the goal is always defended
+    const assignedKeeper = squadPool
+      ? squadPool.find((p) => p.position === 'GK' && p.id !== assignedHero?.id) ||
+        squadPool.find((p) => p.id !== assignedHero?.id) ||
+        assignedHero
+      : null;
+
+    const remainingOutfield = squadPool
+      ? squadPool.filter((p) => p.id !== assignedHero?.id && p.id !== assignedKeeper?.id)
+      : [];
+
+    const toApp = (p?: RosterPlayer | null) =>
+      p
+        ? {
+            skinTone: p.skinTone,
+            hairColor: p.hairColor,
+            bootColor: p.bootColor,
+            playStyle: p.playStyle,
+          }
+        : undefined;
+
     if (is5v5) {
       // 5v5 diamond formation: 1 GK, 1 DF, 2 Wing Midfielders, 1 ST (Hero)
-      addPlayer('h-gk', homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.4), 0, 1, 0);
-      addPlayer('h-df', homeMates[1] || 'Defender', 'home', 'defender', 0, false, -this.halfW * 0.50, 0, 4, 1);
-      addPlayer('h-lm', homeMates[2] || 'Left Wing', 'home', 'midfielder', -1, false, -this.halfW * 0.24, -this.halfH * 0.48, 8, 2);
-      addPlayer('h-rm', homeMates[3] || 'Right Wing', 'home', 'midfielder', 1, false, -this.halfW * 0.24, this.halfH * 0.48, 7, 3);
+      const hGk = assignedKeeper;
+      const hDf = remainingOutfield[0];
+      const hLm = remainingOutfield[1];
+      const hRm = remainingOutfield[2];
+      const hHero = assignedHero;
+
+      addPlayer('h-gk', hGk?.displayName || homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.4), 0, hGk?.jerseyNumber ?? 1, 0, toApp(hGk));
+      addPlayer('h-df', hDf?.displayName || homeMates[1] || 'Defender', 'home', 'defender', 0, false, -this.halfW * 0.50, 0, hDf?.jerseyNumber ?? 4, 1, toApp(hDf));
+      addPlayer('h-lm', hLm?.displayName || homeMates[2] || 'Left Wing', 'home', 'midfielder', -1, false, -this.halfW * 0.24, -this.halfH * 0.48, hLm?.jerseyNumber ?? 8, 2, toApp(hLm));
+      addPlayer('h-rm', hRm?.displayName || homeMates[3] || 'Right Wing', 'home', 'midfielder', 1, false, -this.halfW * 0.24, this.halfH * 0.48, hRm?.jerseyNumber ?? 7, 3, toApp(hRm));
       addPlayer(
-        'h-hero',
-        config.profile.name || 'You',
+        hHero?.id || 'h-hero',
+        hHero?.displayName || config.profile.name || 'You',
         'home',
         'striker',
         0,
         true,
         -this.halfW * 0.11,
         0.5,
-        config.profile.jerseyNumber || 10,
+        hHero?.jerseyNumber ?? (config.profile.jerseyNumber || 10),
         4,
+        toApp(hHero),
       );
 
       addPlayer('a-gk', awayMates[0] || 'Rival GK', 'away', 'keeper', 0, false, this.halfW - 1.4, 0, 1, 5);
@@ -556,19 +607,24 @@ export class StreetFootballEngine {
       addPlayer('a-st', awayMates[4] || 'Rival ST', 'away', 'striker', 0, false, this.halfW * 0.11, -0.5, 9, 9);
     } else {
       // 3v3 formation: 1 GK, 1 DF, 1 ST (Hero)
-      addPlayer('h-gk', homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.35), 0, 1, 0);
-      addPlayer('h-df', homeMates[1] || 'Mate', 'home', 'defender', -0.4, false, -this.halfW * 0.36, -this.halfH * 0.30, 8, 1);
+      const hGk = assignedKeeper;
+      const hDf = remainingOutfield[0];
+      const hHero = assignedHero;
+
+      addPlayer('h-gk', hGk?.displayName || homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.35), 0, hGk?.jerseyNumber ?? 1, 0, toApp(hGk));
+      addPlayer('h-df', hDf?.displayName || homeMates[1] || 'Mate', 'home', 'defender', -0.4, false, -this.halfW * 0.36, -this.halfH * 0.30, hDf?.jerseyNumber ?? 8, 1, toApp(hDf));
       addPlayer(
-        'h-hero',
-        config.profile.name || 'You',
+        hHero?.id || 'h-hero',
+        hHero?.displayName || config.profile.name || 'You',
         'home',
         'striker',
         0,
         true,
         -this.halfW * 0.14,
         this.halfH * 0.14,
-        config.profile.jerseyNumber || 10,
+        hHero?.jerseyNumber ?? (config.profile.jerseyNumber || 10),
         2,
+        toApp(hHero),
       );
 
       addPlayer('a-gk', awayMates[0] || 'Rival GK', 'away', 'keeper', 0, false, this.halfW - 1.35, 0, 1, 3);

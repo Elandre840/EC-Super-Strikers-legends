@@ -4,8 +4,14 @@ import {
   HometownWorld,
   PlayerProfile,
   ScoutingReport,
+  SquadSelectionState,
   TournamentState,
 } from '../types';
+import {
+  DEFAULT_SQUAD_ROSTER,
+  DEFAULT_SQUAD_SELECTION,
+  normalizeSquadIds,
+} from '../data/roster';
 
 const KEYS = {
   profile: 'ecss_profile_v1',
@@ -13,6 +19,7 @@ const KEYS = {
   world: 'ecss_world_v1',
   scout: 'ecss_scout_v1',
   tournament: 'ecss_tournament_v1',
+  squadSelection: 'ecss_squad_selection_v1',
 };
 
 export const DEFAULT_PROFILE: PlayerProfile = {
@@ -136,5 +143,47 @@ export function saveTournament(state: TournamentState | null): void {
     else localStorage.setItem(KEYS.tournament, JSON.stringify(state));
   } catch {
     // ignore
+  }
+}
+
+export function loadSquadSelection(): SquadSelectionState {
+  try {
+    const raw = localStorage.getItem(KEYS.squadSelection);
+    if (!raw) return DEFAULT_SQUAD_SELECTION;
+    const parsed = JSON.parse(raw) as Partial<SquadSelectionState>;
+    const validIds = new Set(DEFAULT_SQUAD_ROSTER.map((p) => p.id));
+    const heroId = parsed.heroId && validIds.has(parsed.heroId)
+      ? parsed.heroId
+      : DEFAULT_SQUAD_SELECTION.heroId;
+    const viewedCardPlayerId = parsed.viewedCardPlayerId && validIds.has(parsed.viewedCardPlayerId)
+      ? parsed.viewedCardPlayerId
+      : heroId;
+    return {
+      version: 1,
+      heroId,
+      squad3v3Ids: normalizeSquadIds(
+        DEFAULT_SQUAD_ROSTER,
+        Array.isArray(parsed.squad3v3Ids) ? parsed.squad3v3Ids : DEFAULT_SQUAD_SELECTION.squad3v3Ids,
+        heroId,
+        3,
+      ),
+      squad5v5Ids: normalizeSquadIds(
+        DEFAULT_SQUAD_ROSTER,
+        Array.isArray(parsed.squad5v5Ids) ? parsed.squad5v5Ids : DEFAULT_SQUAD_SELECTION.squad5v5Ids,
+        heroId,
+        5,
+      ),
+      viewedCardPlayerId,
+    };
+  } catch {
+    return DEFAULT_SQUAD_SELECTION;
+  }
+}
+
+export function saveSquadSelection(state: SquadSelectionState): void {
+  try {
+    localStorage.setItem(KEYS.squadSelection, JSON.stringify({ ...state, version: 1 }));
+  } catch {
+    // ignore storage quota errors
   }
 }

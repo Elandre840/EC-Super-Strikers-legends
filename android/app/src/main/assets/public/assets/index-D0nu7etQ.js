@@ -11429,6 +11429,29 @@ var Award = createLucideIcon("award", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Check = createLucideIcon("check", [["path", {
+	d: "M20 6 9 17l-5-5",
+	key: "1gmf2c"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Crown = createLucideIcon("crown", [["path", {
+	d: "M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z",
+	key: "1vdc57"
+}], ["path", {
+	d: "M5 21h14",
+	key: "11awu3"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Download = createLucideIcon("download", [
 	["path", {
 		d: "M12 15V3",
@@ -11666,6 +11689,28 @@ var Trophy = createLucideIcon("trophy", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var UserCheck = createLucideIcon("user-check", [
+	["path", {
+		d: "m16 11 2 2 4-4",
+		key: "9rsbq5"
+	}],
+	["path", {
+		d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+		key: "1yyitq"
+	}],
+	["circle", {
+		cx: "9",
+		cy: "7",
+		r: "4",
+		key: "nufk8"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var User = createLucideIcon("user", [["path", {
 	d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
 	key: "975kel"
@@ -11675,6 +11720,32 @@ var User = createLucideIcon("user", [["path", {
 	r: "4",
 	key: "17ys0d"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Users = createLucideIcon("users", [
+	["path", {
+		d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+		key: "1yyitq"
+	}],
+	["path", {
+		d: "M16 3.128a4 4 0 0 1 0 7.744",
+		key: "16gr8j"
+	}],
+	["path", {
+		d: "M22 21v-2a4 4 0 0 0-3-3.87",
+		key: "kshegd"
+	}],
+	["circle", {
+		cx: "9",
+		cy: "7",
+		r: "4",
+		key: "nufk8"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -11986,13 +12057,244 @@ function getRankForRespect(respect) {
 		ovr: Math.min(99, current.ovrBase + ovrBonus)
 	};
 }
+// src/data/roster.ts
+/**
+* Configurable EC Super Strikers squad roster.
+* All portraits are locally cropped/compressed from the supplied photos
+* and bundled inside public/assets/portraits/ so they work 100% offline.
+*
+* Designed for future expansion (custom/uploaded players can be appended
+* with `source: 'custom'` without altering the football engine).
+*
+* Note: Default positions, jersey numbers, and preferred feet below are
+* balanced starting assignments for 3v3 & 5v5 formations and can be updated
+* here in one place anytime. No career stats are invented here.
+*/
+var DEFAULT_SQUAD_ROSTER = [
+	{
+		id: "elandre-booth",
+		displayName: "Elandré Booth",
+		nickname: "Golden Boot",
+		jerseyNumber: 10,
+		position: "ST",
+		portraitUrl: "/assets/portraits/elandre-booth.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Speed Finisher",
+		skinTone: "#b47b52",
+		hairColor: "#1a1412",
+		bootColor: "#f2b72c",
+		source: "built-in",
+		isDefaultHero: true
+	},
+	{
+		id: "aickin-delange",
+		displayName: "Aickin Delange",
+		nickname: "",
+		jerseyNumber: 9,
+		position: "ST",
+		portraitUrl: "/assets/portraits/aickin-delange.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Clinical Striker",
+		skinTone: "#8c5a37",
+		hairColor: "#141210",
+		bootColor: "#f5f5f5",
+		source: "built-in"
+	},
+	{
+		id: "bevin-booth",
+		displayName: "Bevin Booth",
+		nickname: "",
+		jerseyNumber: 7,
+		position: "MF",
+		portraitUrl: "/assets/portraits/bevin-booth.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Street Trickster",
+		skinTone: "#b47b52",
+		hairColor: "#141210",
+		bootColor: "#38bdf8",
+		source: "built-in"
+	},
+	{
+		id: "letisha-tommy",
+		displayName: "Letisha Tommy",
+		nickname: "",
+		jerseyNumber: 8,
+		position: "MF",
+		portraitUrl: "/assets/portraits/letisha-tommy.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Box-to-Box",
+		skinTone: "#b47b52",
+		hairColor: "#261a14",
+		bootColor: "#f2b72c",
+		source: "built-in"
+	},
+	{
+		id: "ronique-mapoe",
+		displayName: "Ronique Mapoe",
+		nickname: "",
+		jerseyNumber: 11,
+		position: "MF",
+		portraitUrl: "/assets/portraits/ronique-mapoe.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Street Trickster",
+		skinTone: "#d2a27d",
+		hairColor: "#1d1411",
+		bootColor: "#e04f3e",
+		source: "built-in"
+	},
+	{
+		id: "reshane-mapoe",
+		displayName: "Reshane Mapoe",
+		nickname: "",
+		jerseyNumber: 1,
+		position: "GK",
+		portraitUrl: "/assets/portraits/reshane-mapoe.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Box-to-Box",
+		skinTone: "#6b442a",
+		hairColor: "#121010",
+		bootColor: "#f5f5f5",
+		source: "built-in"
+	},
+	{
+		id: "reshane-junior-mapoe",
+		displayName: "Reshane Junior Mapoe",
+		nickname: "",
+		jerseyNumber: 12,
+		position: "GK",
+		portraitUrl: "/assets/portraits/reshane-junior-mapoe.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Box-to-Box",
+		skinTone: "#a5724e",
+		hairColor: "#141210",
+		bootColor: "#22c55e",
+		source: "built-in"
+	},
+	{
+		id: "diego-tommy",
+		displayName: "Diego Tommy",
+		nickname: "",
+		jerseyNumber: 4,
+		position: "DF",
+		portraitUrl: "/assets/portraits/diego-tommy.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Box-to-Box",
+		skinTone: "#b47b52",
+		hairColor: "#141210",
+		bootColor: "#f2b72c",
+		source: "built-in"
+	},
+	{
+		id: "chesnique-tommy",
+		displayName: "Chesnique Tommy",
+		nickname: "",
+		jerseyNumber: 5,
+		position: "DF",
+		portraitUrl: "/assets/portraits/chesnique-tommy.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Box-to-Box",
+		skinTone: "#9e6b46",
+		hairColor: "#141210",
+		bootColor: "#38bdf8",
+		source: "built-in"
+	},
+	{
+		id: "roche-mapoe",
+		displayName: "Roche Mapoe",
+		nickname: "",
+		jerseyNumber: 2,
+		position: "DF",
+		portraitUrl: "/assets/portraits/roche-mapoe.jpg",
+		clubId: "qonce-city",
+		preferredFoot: "Right",
+		playStyle: "Speed Finisher",
+		skinTone: "#b47b52",
+		hairColor: "#141210",
+		bootColor: "#f2b72c",
+		source: "built-in"
+	}
+];
+var DEFAULT_HERO_PLAYER = DEFAULT_SQUAD_ROSTER.find((p) => p.isDefaultHero) || DEFAULT_SQUAD_ROSTER[0];
+var DEFAULT_SQUAD_SELECTION = {
+	version: 1,
+	heroId: DEFAULT_HERO_PLAYER.id,
+	squad3v3Ids: [
+		"reshane-mapoe",
+		"diego-tommy",
+		DEFAULT_HERO_PLAYER.id
+	],
+	squad5v5Ids: [
+		"reshane-mapoe",
+		"diego-tommy",
+		"letisha-tommy",
+		"bevin-booth",
+		DEFAULT_HERO_PLAYER.id
+	],
+	viewedCardPlayerId: DEFAULT_HERO_PLAYER.id
+};
+function findRosterPlayer(roster, id) {
+	return roster.find((p) => p.id === id);
+}
+/**
+* Ensures no duplicates, valid IDs, controlled hero is always included,
+* a goalkeeper slot exists whenever a GK is in the roster, and exact count matches teamSize.
+*/
+function normalizeSquadIds(roster, candidateIds, heroId, teamSize) {
+	const validSet = new Set(roster.map((p) => p.id));
+	const unique = [];
+	for (const id of candidateIds) if (validSet.has(id) && !unique.includes(id)) unique.push(id);
+	const resolvedHeroId = validSet.has(heroId) ? heroId : roster[0]?.id;
+	if (resolvedHeroId && !unique.includes(resolvedHeroId)) unique.unshift(resolvedHeroId);
+	if (!unique.some((id) => findRosterPlayer(roster, id)?.position === "GK")) {
+		const gk = roster.find((p) => p.position === "GK" && !unique.includes(p.id));
+		if (gk) {
+			if (unique.length >= teamSize) {
+				const replaceIdx = unique.findIndex((id) => id !== resolvedHeroId);
+				if (replaceIdx >= 0) unique[replaceIdx] = gk.id;
+				else unique.push(gk.id);
+			} else unique.push(gk.id);
+		}
+	}
+	for (const player of roster) {
+		if (unique.length >= teamSize) break;
+		if (!unique.includes(player.id)) unique.push(player.id);
+	}
+	while (unique.length > teamSize) {
+		const gkCount = unique.filter((id) => findRosterPlayer(roster, id)?.position === "GK").length;
+		let removeIdx = -1;
+		for (let i = unique.length - 1; i >= 0; i--) {
+			const id = unique[i];
+			if (id === resolvedHeroId) continue;
+			if (!(findRosterPlayer(roster, id)?.position === "GK" && gkCount <= 1)) {
+				removeIdx = i;
+				break;
+			}
+		}
+		if (removeIdx < 0) removeIdx = unique.length - 1;
+		unique.splice(removeIdx, 1);
+	}
+	return unique;
+}
+function getActiveSquadPlayers(roster, selection, teamSize) {
+	return normalizeSquadIds(roster, teamSize === 5 ? selection.squad5v5Ids : selection.squad3v3Ids, selection.heroId, teamSize).map((id) => findRosterPlayer(roster, id)).filter((p) => Boolean(p));
+}
 // src/game/storage.ts
 var KEYS = {
 	profile: "ecss_profile_v1",
 	stats: "ecss_stats_v1",
 	world: "ecss_world_v1",
 	scout: "ecss_scout_v1",
-	tournament: "ecss_tournament_v1"
+	tournament: "ecss_tournament_v1",
+	squadSelection: "ecss_squad_selection_v1"
 };
 var DEFAULT_PROFILE = {
 	name: "Elandré Booth",
@@ -12094,6 +12396,33 @@ function saveTournament(state) {
 	try {
 		if (!state) localStorage.removeItem(KEYS.tournament);
 		else localStorage.setItem(KEYS.tournament, JSON.stringify(state));
+	} catch {}
+}
+function loadSquadSelection() {
+	try {
+		const raw = localStorage.getItem(KEYS.squadSelection);
+		if (!raw) return DEFAULT_SQUAD_SELECTION;
+		const parsed = JSON.parse(raw);
+		const validIds = new Set(DEFAULT_SQUAD_ROSTER.map((p) => p.id));
+		const heroId = parsed.heroId && validIds.has(parsed.heroId) ? parsed.heroId : DEFAULT_SQUAD_SELECTION.heroId;
+		const viewedCardPlayerId = parsed.viewedCardPlayerId && validIds.has(parsed.viewedCardPlayerId) ? parsed.viewedCardPlayerId : heroId;
+		return {
+			version: 1,
+			heroId,
+			squad3v3Ids: normalizeSquadIds(DEFAULT_SQUAD_ROSTER, Array.isArray(parsed.squad3v3Ids) ? parsed.squad3v3Ids : DEFAULT_SQUAD_SELECTION.squad3v3Ids, heroId, 3),
+			squad5v5Ids: normalizeSquadIds(DEFAULT_SQUAD_ROSTER, Array.isArray(parsed.squad5v5Ids) ? parsed.squad5v5Ids : DEFAULT_SQUAD_SELECTION.squad5v5Ids, heroId, 5),
+			viewedCardPlayerId
+		};
+	} catch {
+		return DEFAULT_SQUAD_SELECTION;
+	}
+}
+function saveSquadSelection(state) {
+	try {
+		localStorage.setItem(KEYS.squadSelection, JSON.stringify({
+			...state,
+			version: 1
+		}));
 	} catch {}
 }
 /**
@@ -47474,13 +47803,13 @@ var StreetFootballEngine = class {
 			"#d2a27d"
 		];
 		const randSkin = (idx) => skinPalette[idx % skinPalette.length];
-		const addPlayer = (id, name, team, role, laneBias, isHero, homeX, homeZ, jerseyNumber, idx) => {
+		const addPlayer = (id, name, team, role, laneBias, isHero, homeX, homeZ, jerseyNumber, idx, appearance) => {
 			const rig = createPlayerRig({
 				primaryHex: team === "home" ? homePrimary : awayPrimary,
 				secondaryHex: team === "home" ? homeSecondary : awaySecondary,
-				skinTone: isHero ? config.profile.skinTone : randSkin(idx + (team === "away" ? 2 : 0)),
-				hairColor: isHero ? config.profile.hairColor : "#141210",
-				bootColor: isHero ? config.profile.bootColor : team === "home" ? "#f2b72c" : "#e5e7eb",
+				skinTone: appearance?.skinTone || (isHero ? config.profile.skinTone : randSkin(idx + (team === "away" ? 2 : 0))),
+				hairColor: appearance?.hairColor || (isHero ? config.profile.hairColor : "#141210"),
+				bootColor: appearance?.bootColor || (isHero ? config.profile.bootColor : team === "home" ? "#f2b72c" : "#e5e7eb"),
 				jerseyNumber,
 				isUserHero: isHero,
 				isKeeper: role === "keeper",
@@ -47488,7 +47817,8 @@ var StreetFootballEngine = class {
 			});
 			rig.root.position.set(homeX, 0, homeZ);
 			this.scene.add(rig.root);
-			const styleBonus = isHero && config.profile.playStyle === "Speed Finisher" ? 1.07 : isHero ? 1.03 : 1;
+			const activeStyle = appearance?.playStyle || config.profile.playStyle;
+			const styleBonus = isHero && activeStyle === "Speed Finisher" ? 1.07 : isHero ? 1.03 : 1;
 			this.players.push({
 				id,
 				name,
@@ -47517,21 +47847,39 @@ var StreetFootballEngine = class {
 		};
 		const homeMates = config.homeClub.teammates;
 		const awayMates = config.awayClub.teammates;
+		const squadPool = config.selectedSquad && config.selectedSquad.length > 0 ? config.selectedSquad.slice(0, is5v5 ? 5 : 3) : null;
+		const assignedHero = squadPool ? squadPool.find((p) => p.id === config.selectedHeroId) || squadPool[squadPool.length - 1] : null;
+		const assignedKeeper = squadPool ? squadPool.find((p) => p.position === "GK" && p.id !== assignedHero?.id) || squadPool.find((p) => p.id !== assignedHero?.id) || assignedHero : null;
+		const remainingOutfield = squadPool ? squadPool.filter((p) => p.id !== assignedHero?.id && p.id !== assignedKeeper?.id) : [];
+		const toApp = (p) => p ? {
+			skinTone: p.skinTone,
+			hairColor: p.hairColor,
+			bootColor: p.bootColor,
+			playStyle: p.playStyle
+		} : void 0;
 		if (is5v5) {
-			addPlayer("h-gk", homeMates[0] || "Keeper", "home", "keeper", 0, false, -(this.halfW - 1.4), 0, 1, 0);
-			addPlayer("h-df", homeMates[1] || "Defender", "home", "defender", 0, false, -this.halfW * .5, 0, 4, 1);
-			addPlayer("h-lm", homeMates[2] || "Left Wing", "home", "midfielder", -1, false, -this.halfW * .24, -this.halfH * .48, 8, 2);
-			addPlayer("h-rm", homeMates[3] || "Right Wing", "home", "midfielder", 1, false, -this.halfW * .24, this.halfH * .48, 7, 3);
-			addPlayer("h-hero", config.profile.name || "You", "home", "striker", 0, true, -this.halfW * .11, .5, config.profile.jerseyNumber || 10, 4);
+			const hGk = assignedKeeper;
+			const hDf = remainingOutfield[0];
+			const hLm = remainingOutfield[1];
+			const hRm = remainingOutfield[2];
+			const hHero = assignedHero;
+			addPlayer("h-gk", hGk?.displayName || homeMates[0] || "Keeper", "home", "keeper", 0, false, -(this.halfW - 1.4), 0, hGk?.jerseyNumber ?? 1, 0, toApp(hGk));
+			addPlayer("h-df", hDf?.displayName || homeMates[1] || "Defender", "home", "defender", 0, false, -this.halfW * .5, 0, hDf?.jerseyNumber ?? 4, 1, toApp(hDf));
+			addPlayer("h-lm", hLm?.displayName || homeMates[2] || "Left Wing", "home", "midfielder", -1, false, -this.halfW * .24, -this.halfH * .48, hLm?.jerseyNumber ?? 8, 2, toApp(hLm));
+			addPlayer("h-rm", hRm?.displayName || homeMates[3] || "Right Wing", "home", "midfielder", 1, false, -this.halfW * .24, this.halfH * .48, hRm?.jerseyNumber ?? 7, 3, toApp(hRm));
+			addPlayer(hHero?.id || "h-hero", hHero?.displayName || config.profile.name || "You", "home", "striker", 0, true, -this.halfW * .11, .5, hHero?.jerseyNumber ?? (config.profile.jerseyNumber || 10), 4, toApp(hHero));
 			addPlayer("a-gk", awayMates[0] || "Rival GK", "away", "keeper", 0, false, this.halfW - 1.4, 0, 1, 5);
 			addPlayer("a-df", awayMates[1] || "Rival Def", "away", "defender", 0, false, this.halfW * .5, 0, 5, 6);
 			addPlayer("a-lm", awayMates[2] || "Rival LW", "away", "midfielder", -1, false, this.halfW * .24, -this.halfH * .48, 6, 7);
 			addPlayer("a-rm", awayMates[3] || "Rival RW", "away", "midfielder", 1, false, this.halfW * .24, this.halfH * .48, 11, 8);
 			addPlayer("a-st", awayMates[4] || "Rival ST", "away", "striker", 0, false, this.halfW * .11, -.5, 9, 9);
 		} else {
-			addPlayer("h-gk", homeMates[0] || "Keeper", "home", "keeper", 0, false, -(this.halfW - 1.35), 0, 1, 0);
-			addPlayer("h-df", homeMates[1] || "Mate", "home", "defender", -.4, false, -this.halfW * .36, -this.halfH * .3, 8, 1);
-			addPlayer("h-hero", config.profile.name || "You", "home", "striker", 0, true, -this.halfW * .14, this.halfH * .14, config.profile.jerseyNumber || 10, 2);
+			const hGk = assignedKeeper;
+			const hDf = remainingOutfield[0];
+			const hHero = assignedHero;
+			addPlayer("h-gk", hGk?.displayName || homeMates[0] || "Keeper", "home", "keeper", 0, false, -(this.halfW - 1.35), 0, hGk?.jerseyNumber ?? 1, 0, toApp(hGk));
+			addPlayer("h-df", hDf?.displayName || homeMates[1] || "Mate", "home", "defender", -.4, false, -this.halfW * .36, -this.halfH * .3, hDf?.jerseyNumber ?? 8, 1, toApp(hDf));
+			addPlayer(hHero?.id || "h-hero", hHero?.displayName || config.profile.name || "You", "home", "striker", 0, true, -this.halfW * .14, this.halfH * .14, hHero?.jerseyNumber ?? (config.profile.jerseyNumber || 10), 2, toApp(hHero));
 			addPlayer("a-gk", awayMates[0] || "Rival GK", "away", "keeper", 0, false, this.halfW - 1.35, 0, 1, 3);
 			addPlayer("a-df", awayMates[1] || "Rival Def", "away", "defender", .4, false, this.halfW * .36, this.halfH * .3, 4, 4);
 			addPlayer("a-st", awayMates[2] || "Rival ST", "away", "striker", 0, false, this.halfW * .14, -this.halfH * .14, 9, 5);
@@ -49230,12 +49578,26 @@ function isAIOfflineOrStandalone() {
 }
 // src/components/StrikerCard.tsx
 var CARD_BG_URL = "/src/assets/images/striker_card_crest_1798662985835.jpg";
-var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutReport }) => {
+var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutReport, roster, selectedPlayer, activeHeroId, onSelectPlayer, isCareerOwner = true }) => {
 	const [loadingScout, setLoadingScout] = import_react.useState(false);
 	const [scoutError, setScoutError] = import_react.useState(null);
 	const [downloading, setDownloading] = import_react.useState(false);
 	const rankInfo = getRankForRespect(stats.respect);
+	const displayName = selectedPlayer?.displayName || profile.name;
+	const nickname = selectedPlayer ? selectedPlayer.nickname : profile.nickname;
+	const position = selectedPlayer?.position || profile.position;
+	const jerseyNumber = selectedPlayer?.jerseyNumber ?? profile.jerseyNumber;
+	const preferredFoot = selectedPlayer?.preferredFoot || profile.preferredFoot;
+	const playStyle = selectedPlayer?.playStyle || profile.playStyle;
+	const portraitUrl = selectedPlayer?.portraitUrl || null;
+	const showRealStats = isCareerOwner;
+	const ovrLabel = showRealStats ? String(rankInfo.ovr) : "—";
+	const rankTitle = showRealStats ? rankInfo.current.title : "Squad Roster Player";
 	const handleGenerateScout = async () => {
+		if (!showRealStats) {
+			setScoutError("AI scout reports are linked to your main career profile. Play matches to earn Respect and track stats.");
+			return;
+		}
 		if (isAIOfflineOrStandalone()) {
 			setScoutError("AI scout reports need an internet connection and live server. You can still download your Striker Card PNG offline.");
 			return;
@@ -49247,11 +49609,11 @@ var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutRepo
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					name: profile.name,
-					nickname: profile.nickname,
+					name: displayName,
+					nickname,
 					hometown: world.town,
-					position: profile.position,
-					playStyle: profile.playStyle,
+					position,
+					playStyle,
 					rank: rankInfo.current.title,
 					goals: stats.goals,
 					wins: stats.wins,
@@ -49278,345 +49640,464 @@ var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutRepo
 			ctx.fillStyle = "#090b0f";
 			ctx.fillRect(0, 0, 720, 960);
 			try {
-				const img = new Image();
-				img.crossOrigin = "anonymous";
-				img.src = CARD_BG_URL;
+				const bgImg = new Image();
+				bgImg.crossOrigin = "anonymous";
+				bgImg.src = CARD_BG_URL;
 				await new Promise((resolve, reject) => {
-					img.onload = () => resolve();
-					img.onerror = () => reject();
+					bgImg.onload = () => resolve();
+					bgImg.onerror = () => reject();
 				});
-				ctx.drawImage(img, 0, 0, 720, 960);
+				ctx.drawImage(bgImg, 0, 0, 720, 960);
 			} catch {
 				ctx.strokeStyle = "#f2b72c";
 				ctx.lineWidth = 10;
 				ctx.strokeRect(32, 32, 656, 896);
 			}
-			const grad = ctx.createLinearGradient(0, 80, 0, 880);
-			grad.addColorStop(0, "rgba(9,11,15,0.45)");
-			grad.addColorStop(.5, "rgba(9,11,15,0.68)");
-			grad.addColorStop(1, "rgba(9,11,15,0.92)");
-			ctx.fillStyle = grad;
-			ctx.fillRect(72, 72, 576, 816);
+			if (portraitUrl) try {
+				const pImg = new Image();
+				pImg.crossOrigin = "anonymous";
+				pImg.src = portraitUrl;
+				await new Promise((resolve, reject) => {
+					pImg.onload = () => resolve();
+					pImg.onerror = () => reject();
+				});
+				const fx = 52;
+				const fy = 52;
+				const fw = 616;
+				const fh = 856;
+				ctx.save();
+				ctx.beginPath();
+				ctx.roundRect(fx, fy, fw, fh, 26);
+				ctx.clip();
+				const imgRatio = pImg.width / Math.max(1, pImg.height);
+				const boxRatio = fw / fh;
+				let drawW = fw;
+				let drawH = fh;
+				let ox = fx;
+				let oy = fy;
+				if (imgRatio > boxRatio) {
+					drawH = fh;
+					drawW = drawH * imgRatio;
+					ox = fx + (fw - drawW) / 2;
+					oy = fy;
+				} else {
+					drawW = fw;
+					drawH = drawW / imgRatio;
+					ox = fx;
+					oy = fy;
+				}
+				ctx.drawImage(pImg, ox, oy, drawW, drawH);
+				const overlay = ctx.createLinearGradient(0, fy, 0, 908);
+				overlay.addColorStop(0, "rgba(9,11,15,0.52)");
+				overlay.addColorStop(.24, "rgba(9,11,15,0.04)");
+				overlay.addColorStop(.58, "rgba(9,11,15,0.08)");
+				overlay.addColorStop(.7, "rgba(9,11,15,0.72)");
+				overlay.addColorStop(.82, "rgba(9,11,15,0.94)");
+				overlay.addColorStop(1, "rgba(9,11,15,0.98)");
+				ctx.fillStyle = overlay;
+				ctx.fillRect(fx, fy, fw, fh);
+				ctx.restore();
+				ctx.strokeStyle = "#f2b72c";
+				ctx.lineWidth = 4;
+				ctx.beginPath();
+				ctx.roundRect(fx, fy, fw, fh, 26);
+				ctx.stroke();
+			} catch {}
+			else {
+				const grad = ctx.createLinearGradient(0, 80, 0, 880);
+				grad.addColorStop(0, "rgba(9,11,15,0.45)");
+				grad.addColorStop(.5, "rgba(9,11,15,0.68)");
+				grad.addColorStop(1, "rgba(9,11,15,0.92)");
+				ctx.fillStyle = grad;
+				ctx.fillRect(72, 72, 576, 816);
+			}
 			ctx.fillStyle = "#f2b72c";
-			ctx.font = "700 22px \"Barlow Condensed\", sans-serif";
+			ctx.font = "800 24px \"Barlow Condensed\", sans-serif";
 			ctx.textAlign = "right";
-			ctx.fillText("EC SUPER STRIKERS", 610, 128);
+			ctx.fillText("EC SUPER STRIKERS", 632, 118);
 			ctx.textAlign = "left";
 			ctx.fillStyle = "#ffe08a";
-			ctx.font = "800 112px \"Barlow Condensed\", sans-serif";
-			ctx.fillText(String(rankInfo.ovr), 112, 200);
+			ctx.font = "800 104px \"Barlow Condensed\", sans-serif";
+			ctx.fillText(ovrLabel, 88, 178);
 			ctx.fillStyle = "#f6f4ee";
-			ctx.font = "700 30px \"Barlow Condensed\", sans-serif";
-			ctx.fillText(`${profile.position} · #${profile.jerseyNumber}`, 116, 238);
-			ctx.save();
-			ctx.beginPath();
-			ctx.arc(360, 410, 108, 0, Math.PI * 2);
-			ctx.fillStyle = "rgba(242, 183, 44, 0.14)";
-			ctx.fill();
-			ctx.strokeStyle = "rgba(242, 183, 44, 0.72)";
-			ctx.lineWidth = 3;
-			ctx.stroke();
-			ctx.fillStyle = club.primaryHex;
-			ctx.beginPath();
-			ctx.moveTo(312, 360);
-			ctx.lineTo(360, 344);
-			ctx.lineTo(408, 360);
-			ctx.lineTo(432, 396);
-			ctx.lineTo(402, 414);
-			ctx.lineTo(392, 394);
-			ctx.lineTo(392, 476);
-			ctx.lineTo(328, 476);
-			ctx.lineTo(328, 394);
-			ctx.lineTo(318, 414);
-			ctx.lineTo(288, 396);
-			ctx.closePath();
-			ctx.fill();
-			ctx.fillStyle = "#090b0f";
-			ctx.font = "800 62px \"Barlow Condensed\", sans-serif";
-			ctx.textAlign = "center";
-			ctx.fillText(String(profile.jerseyNumber), 360, 442);
-			ctx.restore();
+			ctx.font = "700 28px \"Barlow Condensed\", sans-serif";
+			ctx.fillText(`${position} · #${jerseyNumber}`, 92, 214);
+			if (!portraitUrl) {
+				ctx.save();
+				ctx.beginPath();
+				ctx.arc(360, 410, 108, 0, Math.PI * 2);
+				ctx.fillStyle = "rgba(242, 183, 44, 0.14)";
+				ctx.fill();
+				ctx.strokeStyle = "rgba(242, 183, 44, 0.72)";
+				ctx.lineWidth = 3;
+				ctx.stroke();
+				ctx.fillStyle = club.primaryHex;
+				ctx.font = "800 72px \"Barlow Condensed\", sans-serif";
+				ctx.textAlign = "center";
+				ctx.fillText(String(jerseyNumber), 360, 434);
+				ctx.restore();
+			}
 			ctx.textAlign = "center";
 			ctx.fillStyle = "#f6f4ee";
-			ctx.font = "800 58px \"Barlow Condensed\", sans-serif";
-			ctx.fillText(profile.name.toUpperCase(), 360, 588);
+			ctx.font = "800 56px \"Barlow Condensed\", sans-serif";
+			ctx.fillText(displayName.toUpperCase(), 360, 682);
 			ctx.fillStyle = "#f2b72c";
-			ctx.font = "600 24px \"Plus Jakarta Sans\", sans-serif";
-			ctx.fillText(`${club.name}  ·  ${world.town}`, 360, 628);
-			ctx.fillStyle = "#a8adba";
-			ctx.font = "600 18px \"Plus Jakarta Sans\", sans-serif";
-			ctx.fillText(`${rankInfo.current.title.toUpperCase()}`, 360, 672);
-			ctx.strokeStyle = "rgba(242, 183, 44, 0.35)";
+			ctx.font = "700 22px \"Plus Jakarta Sans\", sans-serif";
+			ctx.fillText(`${club.name}  ·  ${world.town}`, 360, 720);
+			ctx.fillStyle = "#d4d8e2";
+			ctx.font = "600 16px \"Plus Jakarta Sans\", sans-serif";
+			ctx.fillText(`${rankTitle.toUpperCase()}  ·  ${preferredFoot.toUpperCase()} FOOT`, 360, 750);
+			ctx.strokeStyle = "rgba(242, 183, 44, 0.4)";
 			ctx.lineWidth = 1.5;
 			ctx.beginPath();
-			ctx.moveTo(120, 704);
-			ctx.lineTo(600, 704);
+			ctx.moveTo(96, 774);
+			ctx.lineTo(624, 774);
 			ctx.stroke();
-			[
+			(showRealStats ? [
 				["RESPECT", stats.respect.toLocaleString()],
 				["GOALS", String(stats.goals)],
 				["WINS", String(stats.wins)],
-				["TROPHIES", String(stats.trophies)]
-			].forEach(([label, value], i) => {
-				const cx = 175 + i * 123;
+				["CUPS", String(stats.trophies)]
+			] : [
+				["RESPECT", "—"],
+				["GOALS", "—"],
+				["WINS", "—"],
+				["CUPS", "—"]
+			]).forEach(([label, value], i) => {
+				const cx = 162 + i * 132;
 				ctx.fillStyle = "#ffe08a";
-				ctx.font = "800 44px \"Barlow Condensed\", sans-serif";
-				ctx.fillText(value, cx, 758);
-				ctx.fillStyle = "#8b92a3";
+				ctx.font = "800 42px \"Barlow Condensed\", sans-serif";
+				ctx.fillText(value, cx, 822);
+				ctx.fillStyle = "#a8adba";
 				ctx.font = "600 14px \"Plus Jakarta Sans\", sans-serif";
-				ctx.fillText(label, cx, 784);
+				ctx.fillText(label, cx, 848);
 			});
-			ctx.fillStyle = "#d4d8e2";
-			ctx.font = "500 18px \"Plus Jakarta Sans\", sans-serif";
-			const footText = scoutReport?.tagline || "Respect cannot be bought. It must be earned.";
-			ctx.fillText(`"${footText}"`, 360, 848);
+			ctx.fillStyle = "#a8adba";
+			ctx.font = "500 16px \"Plus Jakarta Sans\", sans-serif";
+			const footText = showRealStats && scoutReport?.tagline ? `"${scoutReport.tagline}"` : "Respect cannot be bought. It must be earned.";
+			ctx.fillText(footText, 360, 888);
 			const url = canvas.toDataURL("image/png");
 			const a = document.createElement("a");
 			a.href = url;
-			a.download = `${profile.name.toLowerCase().replace(/\s+/g, "-")}-striker-card.png`;
+			a.download = `${displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-striker-card.png`;
 			a.click();
 		} finally {
 			setDownloading(false);
 		}
 	};
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start max-w-5xl mx-auto",
-		children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-			className: "lg:col-span-5 flex justify-center",
-			children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "relative w-full max-w-[360px] aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border border-[#f2b72c]/40",
-				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+		className: "max-w-5xl mx-auto space-y-5",
+		children: [roster && roster.length > 0 && onSelectPlayer && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			className: "hairline-panel rounded-xl p-3 space-y-2",
+			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex items-center justify-between px-1",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+					className: "text-[11px] font-semibold text-[#f2b72c] tracking-wide",
+					children: [
+						"SQUAD STRIKER CARDS · ",
+						roster.length,
+						" PLAYERS"
+					]
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+					className: "text-[11px] text-[#707787]",
+					children: "Tap any player to view & download their card"
+				})]
+			}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "flex items-center gap-2 overflow-x-auto pb-1",
+				children: roster.map((p) => {
+					const active = selectedPlayer?.id === p.id;
+					const isHero = activeHeroId === p.id;
+					return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						type: "button",
+						onClick: () => onSelectPlayer(p.id),
+						className: `shrink-0 w-[68px] rounded-lg border overflow-hidden text-left transition-all cursor-pointer ${active ? "border-[#f2b72c] bg-[#f2b72c]/15 scale-[1.03]" : "border-white/10 bg-[#090b0f] hover:border-white/30"}`,
+						children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "relative aspect-[3/4] w-full bg-[#090b0f]",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+									src: p.portraitUrl,
+									alt: p.displayName,
+									className: "w-full h-full object-cover object-top",
+									loading: "lazy"
+								}),
+								isHero && /* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "absolute top-1 right-1 w-3 h-3 text-[#f2b72c] drop-shadow" }),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 to-transparent px-1 pb-0.5 pt-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-[9px] font-bold text-white truncate leading-tight",
+										children: p.displayName.split(" ")[0]
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "text-[8px] text-[#f2b72c] font-semibold leading-none",
+										children: [
+											p.position,
+											" · #",
+											p.jerseyNumber
+										]
+									})]
+								})
+							]
+						})
+					}, p.id);
+				})
+			})]
+		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			className: "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start",
+			children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "lg:col-span-5 flex justify-center",
+				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "relative w-full max-w-[360px] aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border-2 border-[#f2b72c]/65",
+					children: [portraitUrl ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+						src: portraitUrl,
+						alt: displayName,
+						className: "absolute inset-0 w-full h-full object-cover object-top"
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "absolute inset-0",
+						style: { background: "linear-gradient(180deg, rgba(9,11,15,0.52) 0%, rgba(9,11,15,0.04) 24%, rgba(9,11,15,0.08) 58%, rgba(9,11,15,0.72) 70%, rgba(9,11,15,0.94) 82%, rgba(9,11,15,0.98) 100%)" }
+					})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
 						src: CARD_BG_URL,
 						alt: "Obsidian and gold Striker Card background",
 						referrerPolicy: "no-referrer",
 						className: "absolute inset-0 w-full h-full object-cover"
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/92" }),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "relative h-full flex flex-col justify-between p-9 text-white",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex items-start justify-between",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-									className: "font-display font-extrabold text-6xl leading-none gold-gradient-text font-mono-num",
-									children: rankInfo.ovr
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "text-xs font-semibold tracking-wider text-white/85 mt-1",
-									children: [
-										profile.position,
-										" · #",
-										profile.jerseyNumber
-									]
-								})] }), /* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/92" })] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "relative h-full flex flex-col justify-between p-6 text-white",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-start justify-between",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "font-display font-extrabold text-6xl leading-none gold-gradient-text font-mono-num drop-shadow",
+								children: ovrLabel
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "text-[11px] font-bold tracking-wider text-white mt-1 drop-shadow",
+								children: [
+									position,
+									" · #",
+									jerseyNumber
+								]
+							})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex flex-col items-end gap-1",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
 									shortName: club.shortName,
 									primaryHex: club.primaryHex,
 									secondaryHex: club.secondaryHex,
-									size: 52
+									size: 48
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-[9px] font-extrabold tracking-widest text-[#f2b72c] drop-shadow",
+									children: "EC SUPER STRIKERS"
 								})]
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex flex-col items-center my-2",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-									className: "w-28 h-28 rounded-full border border-[#f2b72c]/60 bg-[#f2b72c]/10 flex items-center justify-center relative",
-									children: /* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
-										width: "72",
-										height: "72",
-										viewBox: "0 0 80 80",
-										fill: "none",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx("path", {
-											d: "M16 20L40 12L64 20L74 36L60 44L56 35V70H24V35L20 44L6 36L16 20Z",
-											fill: club.primaryHex,
-											stroke: "#f6f4ee",
-											strokeOpacity: "0.4",
-											strokeWidth: "2"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("text", {
-											x: "40",
-											y: "54",
-											textAnchor: "middle",
-											fill: club.secondaryHex === "#f6f4ee" ? "#111827" : "#090b0f",
-											fontFamily: "Barlow Condensed, sans-serif",
-											fontWeight: "800",
-											fontSize: "28",
-											children: profile.jerseyNumber
-										})]
-									})
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "mt-4 text-center",
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "space-y-2.5",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "text-center",
 									children: [
 										/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-											className: "font-display font-extrabold text-3xl tracking-wide leading-tight text-white",
-											children: profile.name
+											className: "font-display font-extrabold text-3xl tracking-wide leading-tight text-white drop-shadow",
+											children: displayName
 										}),
-										profile.nickname && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										nickname && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 											className: "text-xs text-[#f2b72c] font-semibold mt-0.5",
 											children: [
 												"“",
-												profile.nickname,
+												nickname,
 												"”"
 											]
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "text-xs text-white/70 mt-1",
+											className: "text-[11px] text-white/80 mt-0.5",
 											children: [
 												club.name,
 												" · ",
-												world.town
+												world.town,
+												" · ",
+												preferredFoot,
+												" Foot"
 											]
 										})
 									]
-								})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-center text-[11px] font-semibold tracking-wider text-[#f2b72c]",
+									children: rankTitle
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "grid grid-cols-4 gap-2 pt-2.5 border-t border-[#f2b72c]/40 text-center",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "font-display font-bold text-xl leading-none text-[#ffe08a] font-mono-num",
+											children: showRealStats ? stats.respect.toLocaleString() : "—"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "text-[10px] text-white/65 mt-1",
+											children: "Respect"
+										})] }),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+											children: showRealStats ? stats.goals : "—"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "text-[10px] text-white/65 mt-1",
+											children: "Goals"
+										})] }),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+											children: showRealStats ? stats.wins : "—"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "text-[10px] text-white/65 mt-1",
+											children: "Wins"
+										})] }),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+											children: showRealStats ? stats.trophies : "—"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "text-[10px] text-white/65 mt-1",
+											children: "Cups"
+										})] })
+									]
+								})
+							]
+						})]
+					})]
+				})
+			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "lg:col-span-7 space-y-6",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "hairline-panel rounded-xl p-6 space-y-5",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-xs text-[#f2b72c] font-semibold",
+								children: showRealStats ? "Shareable Career Striker Card" : "Personalised Roster Card"
 							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "text-center text-[11px] font-semibold tracking-wider text-[#f2b72c] mb-3",
-								children: rankInfo.current.title
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "grid grid-cols-4 gap-2 pt-3 border-t border-[#f2b72c]/30 text-center",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "font-display font-bold text-xl leading-none text-[#ffe08a] font-mono-num",
-										children: stats.respect.toLocaleString()
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "text-[10px] text-white/60 mt-1",
-										children: "Respect"
-									})] }),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-										children: stats.goals
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "text-[10px] text-white/60 mt-1",
-										children: "Goals"
-									})] }),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-										children: stats.wins
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "text-[10px] text-white/60 mt-1",
-										children: "Wins"
-									})] }),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-										children: stats.trophies
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-										className: "text-[10px] text-white/60 mt-1",
-										children: "Cups"
-									})] })
-								]
-							})] })
-						]
-					})
-				]
-			})
-		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-			className: "lg:col-span-7 space-y-6",
-			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "hairline-panel rounded-xl p-6 space-y-5",
-				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-							className: "text-xs text-[#f2b72c] font-semibold",
-							children: "Shareable Striker Card"
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsxs("h2", {
-							className: "font-display font-bold text-3xl text-white mt-1",
-							children: [profile.name, "’s Journey"]
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-							className: "text-sm text-[#a8adba] mt-1",
-							children: "Respect cannot be bought — every number here is earned on the pitch. Download your card to share on WhatsApp, TikTok, or Instagram."
-						})
-					] }),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "space-y-2 pt-2 border-t border-white/10",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center justify-between text-xs",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-								className: "font-semibold text-white",
-								children: rankInfo.current.title
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-								className: "text-[#a8adba] font-mono-num",
-								children: rankInfo.next ? `${stats.respect.toLocaleString()} / ${rankInfo.next.minRespect.toLocaleString()} → ${rankInfo.next.title}` : "Maximum Rank Reached"
+							/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+								className: "font-display font-bold text-3xl text-white mt-1",
+								children: displayName
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-sm text-[#a8adba] mt-1",
+								children: showRealStats ? "Respect cannot be bought — every number here is earned on the pitch. Download your card to share offline or on social media." : `${position} · #${jerseyNumber} · ${playStyle} · ${preferredFoot} Foot. Individual match stats will appear once per-player stat tracking is added — no stats are invented.`
+							})
+						] }),
+						showRealStats ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "space-y-2 pt-2 border-t border-white/10",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-center justify-between text-xs",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "font-semibold text-white",
+									children: rankInfo.current.title
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-[#a8adba] font-mono-num",
+									children: rankInfo.next ? `${stats.respect.toLocaleString()} / ${rankInfo.next.minRespect.toLocaleString()} → ${rankInfo.next.title}` : "Maximum Rank Reached"
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "h-2 rounded-full bg-white/10 overflow-hidden",
+								children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "h-full bg-gradient-to-r from-[#d4961a] to-[#ffe08a] transition-all duration-300",
+									style: { width: `${rankInfo.progressPct}%` }
+								})
 							})]
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "h-2 rounded-full bg-white/10 overflow-hidden",
-							children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "h-full bg-gradient-to-r from-[#d4961a] to-[#ffe08a] transition-all duration-300",
-								style: { width: `${rankInfo.progressPct}%` }
-							})
-						})]
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "grid grid-cols-3 sm:grid-cols-6 gap-4 pt-3 border-t border-white/10",
-						children: [
-							["Matches", stats.matches],
-							["Assists", stats.assists],
-							["Skills", stats.tricks],
-							["Tackles", stats.tackles],
-							["Streak", stats.bestStreak],
-							["Draws", stats.draws]
-						].map(([label, val]) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "font-display font-bold text-2xl text-white font-mono-num leading-none",
-							children: val
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-xs text-[#707787] mt-1",
-							children: label
-						})] }, String(label)))
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex flex-wrap items-center gap-3 pt-2",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							onClick: handleDownloadPNG,
-							disabled: downloading,
-							className: "gold-button px-5 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap",
-							children: [downloading ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Download, { className: "w-4 h-4" }), "Download PNG Card"]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							onClick: handleGenerateScout,
-							disabled: loadingScout,
-							className: "px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-white/10 hover:bg-white/15 border border-white/15 flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap",
-							children: [loadingScout ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "w-4 h-4 text-[#f2b72c]" }), scoutReport ? "Refresh AI Scout Report" : "Generate AI Scout Report"]
-						})]
-					}),
-					scoutError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-xs text-[#e05252]",
-						children: scoutError
-					})
-				]
-			}), scoutReport && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "hairline-panel rounded-xl p-6 space-y-3",
-				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "text-xs text-[#f2b72c] font-semibold",
-						children: "AI Chief Scout Report"
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-						className: "font-display font-bold text-2xl text-white leading-snug",
-						children: [
-							"“",
-							scoutReport.tagline,
-							"”"
-						]
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-sm text-[#a8adba] leading-relaxed",
-						children: scoutReport.scoutNote
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10 text-xs",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-[#707787]",
-							children: "Signature Move"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-white font-semibold mt-0.5",
-							children: scoutReport.signatureMove
-						})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-[#707787]",
-							children: "Next Challenge"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-white font-semibold mt-0.5",
-							children: scoutReport.nextChallenge
-						})] })]
-					})
-				]
+							className: "grid grid-cols-3 sm:grid-cols-6 gap-4 pt-3 border-t border-white/10",
+							children: [
+								["Matches", stats.matches],
+								["Assists", stats.assists],
+								["Skills", stats.tricks],
+								["Tackles", stats.tackles],
+								["Streak", stats.bestStreak],
+								["Draws", stats.draws]
+							].map(([label, val]) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "font-display font-bold text-2xl text-white font-mono-num leading-none",
+								children: val
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "text-xs text-[#707787] mt-1",
+								children: label
+							})] }, String(label)))
+						})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-white/10 text-xs",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-[#707787]",
+									children: "Position"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "font-display font-bold text-xl text-white mt-0.5",
+									children: position
+								})] }),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-[#707787]",
+									children: "Jersey"
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "font-display font-bold text-xl text-[#ffe08a] mt-0.5",
+									children: ["#", jerseyNumber]
+								})] }),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-[#707787]",
+									children: "Play Style"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-sm font-semibold text-white mt-1",
+									children: playStyle
+								})] }),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-[#707787]",
+									children: "Career Stats"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-sm font-semibold text-[#a8adba] mt-1",
+									children: "—"
+								})] })
+							]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center gap-3 pt-2",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								onClick: handleDownloadPNG,
+								disabled: downloading,
+								className: "gold-button px-5 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap",
+								children: [downloading ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Download, { className: "w-4 h-4" }), "Download PNG Card"]
+							}), showRealStats && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								onClick: handleGenerateScout,
+								disabled: loadingScout,
+								className: "px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-white/10 hover:bg-white/15 border border-white/15 flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap",
+								children: [loadingScout ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "w-4 h-4 text-[#f2b72c]" }), scoutReport ? "Refresh AI Scout Report" : "Generate AI Scout Report"]
+							})]
+						}),
+						scoutError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "text-xs text-[#e05252]",
+							children: scoutError
+						})
+					]
+				}), showRealStats && scoutReport && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "hairline-panel rounded-xl p-6 space-y-3",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "text-xs text-[#f2b72c] font-semibold",
+							children: "AI Chief Scout Report"
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+							className: "font-display font-bold text-2xl text-white leading-snug",
+							children: [
+								"“",
+								scoutReport.tagline,
+								"”"
+							]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "text-sm text-[#a8adba] leading-relaxed",
+							children: scoutReport.scoutNote
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10 text-xs",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "text-[#707787]",
+								children: "Signature Move"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "text-white font-semibold mt-0.5",
+								children: scoutReport.signatureMove
+							})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "text-[#707787]",
+								children: "Next Challenge"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "text-white font-semibold mt-0.5",
+								children: scoutReport.nextChallenge
+							})] })]
+						})
+					]
+				})]
 			})]
 		})]
 	});
@@ -50004,6 +50485,245 @@ var PlayerBuilderPanel = ({ profile, world, onSaveProfile, onSaveWorld }) => {
 		})]
 	});
 };
+// src/components/SquadSelectorModal.tsx
+var SquadSelectorModal = ({ roster, selection, teamSize, onChangeTeamSize, onUpdateSelection, onOpenPlayerCard, onClose }) => {
+	const [notice, setNotice] = import_react.useState(null);
+	const activeIds = teamSize === 5 ? selection.squad5v5Ids : selection.squad3v3Ids;
+	const activeSet = new Set(activeIds);
+	const gkCount = activeIds.filter((id) => findRosterPlayer(roster, id)?.position === "GK").length;
+	const commitSquadIds = (nextIds, nextHeroId = selection.heroId) => {
+		const normalized = normalizeSquadIds(roster, nextIds, nextHeroId, teamSize);
+		onUpdateSelection(teamSize === 5 ? {
+			...selection,
+			heroId: nextHeroId,
+			squad5v5Ids: normalized
+		} : {
+			...selection,
+			heroId: nextHeroId,
+			squad3v3Ids: normalized
+		});
+	};
+	const handleSetHero = (player) => {
+		const nextIds = activeIds.includes(player.id) ? activeIds : [player.id, ...activeIds.filter((id) => id !== selection.heroId)];
+		const otherGK = activeIds.some((id) => id !== player.id && findRosterPlayer(roster, id)?.position === "GK");
+		if (player.position === "GK" && !otherGK) setNotice(`${player.displayName} set as your controlled player (GK).`);
+		else setNotice(`${player.displayName} (#${player.jerseyNumber}) is now your controlled captain.`);
+		const normalized = normalizeSquadIds(roster, nextIds, player.id, teamSize);
+		onUpdateSelection({
+			...selection,
+			heroId: player.id,
+			squad3v3Ids: normalizeSquadIds(roster, selection.squad3v3Ids, player.id, 3),
+			squad5v5Ids: normalizeSquadIds(roster, selection.squad5v5Ids, player.id, 5),
+			...teamSize === 5 ? { squad5v5Ids: normalized } : { squad3v3Ids: normalized }
+		});
+	};
+	const handleToggleStarter = (player) => {
+		const isHero = player.id === selection.heroId;
+		if (activeSet.has(player.id)) {
+			if (isHero) {
+				setNotice("Choose another controlled player first before benching your captain.");
+				return;
+			}
+			if (player.position === "GK" && gkCount <= 1) {
+				setNotice("Your active squad must keep at least one GK. Add another GK first to swap.");
+				return;
+			}
+			const replacement = roster.find((p) => !activeSet.has(p.id) && p.id !== player.id);
+			if (!replacement) return;
+			const nextIds = activeIds.filter((id) => id !== player.id);
+			nextIds.push(replacement.id);
+			commitSquadIds(nextIds);
+			setNotice(`Swapped out ${player.displayName} for ${replacement.displayName}.`);
+			return;
+		}
+		let replaceIdx = -1;
+		for (let i = activeIds.length - 1; i >= 0; i--) {
+			const id = activeIds[i];
+			if (id === selection.heroId) continue;
+			if (!(findRosterPlayer(roster, id)?.position === "GK" && gkCount <= 1)) {
+				replaceIdx = i;
+				break;
+			}
+		}
+		if (replaceIdx < 0) {
+			setNotice("Could not replace a locked slot. Pick another captain first.");
+			return;
+		}
+		const swappedOut = findRosterPlayer(roster, activeIds[replaceIdx]);
+		const nextIds = [...activeIds];
+		nextIds[replaceIdx] = player.id;
+		commitSquadIds(nextIds);
+		setNotice(swappedOut ? `Added ${player.displayName} (#${player.jerseyNumber}) in place of ${swappedOut.displayName}.` : `Added ${player.displayName} to your starting ${teamSize}.`);
+	};
+	return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+		className: "pointer-events-auto fixed inset-0 z-50 bg-[#05070a]/92 flex items-center justify-center p-2 sm:p-4 pt-safe pb-safe",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "Squad selection",
+		children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			className: "w-full max-w-5xl max-h-[94dvh] flex flex-col rounded-2xl bg-[#0d1016] border border-[#f2b72c]/40 shadow-2xl overflow-hidden",
+			children: [
+				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#090b0f] shrink-0",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "text-[11px] font-semibold text-[#f2b72c] tracking-wide",
+							children: "YOUR SQUAD. YOUR STORY."
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("h2", {
+							className: "font-display font-extrabold text-2xl sm:text-3xl text-white leading-none mt-0.5",
+							children: [
+								"Select Starting ",
+								teamSize,
+								" (",
+								activeIds.length,
+								"/",
+								teamSize,
+								")"
+							]
+						})]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center gap-2 shrink-0",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "flex items-center gap-1 p-1 rounded-lg bg-[#12151c] border border-white/10",
+							children: [3, 5].map((sz) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => onChangeTeamSize(sz),
+								className: `px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${teamSize === sz ? "bg-[#f2b72c] text-[#090b0f]" : "text-[#a8adba] hover:text-white"}`,
+								children: [
+									sz,
+									"v",
+									sz
+								]
+							}, sz))
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: onClose,
+							"aria-label": "Close squad selector",
+							className: "w-10 h-10 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white cursor-pointer",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "w-5 h-5" })
+						})]
+					})]
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2 border-b border-white/8 bg-[#10131a] text-[11px] text-[#a8adba] shrink-0",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex flex-wrap items-center gap-3",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "inline-flex items-center gap-1.5 text-[#ffe08a] font-semibold",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "w-3.5 h-3.5" }), " Controlled Captain"]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "inline-flex items-center gap-1.5 text-[#38bdf8] font-semibold",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "w-3.5 h-3.5" }),
+									" Starting ",
+									teamSize
+								]
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "inline-flex items-center gap-1.5 text-[#707787]",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx(Shield, { className: "w-3.5 h-3.5" }),
+									" GK Locked: ",
+									gkCount >= 1 ? "Valid" : "Needed"
+								]
+							})
+						]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+						className: "text-[#f2b72c] font-medium",
+						children: notice || "Tap Control to play as any player, or swap starting teammates."
+					})]
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "flex-1 overflow-y-auto p-3 sm:p-5",
+					children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3.5",
+						children: roster.map((player) => {
+							const isHero = player.id === selection.heroId;
+							const isStarting = activeSet.has(player.id);
+							return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: `rounded-xl border overflow-hidden flex flex-col transition-colors ${isHero ? "border-[#f2b72c] bg-[#f2b72c]/12 shadow-[0_0_20px_rgba(242,183,44,0.2)]" : isStarting ? "border-[#38bdf8]/80 bg-[#38bdf8]/8" : "border-white/12 bg-[#12151c]"}`,
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "relative aspect-[3/4] w-full bg-[#090b0f] overflow-hidden",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+											src: player.portraitUrl,
+											alt: player.displayName,
+											className: "w-full h-full object-cover object-top",
+											loading: "lazy"
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-t from-[#090b0f] via-transparent to-black/35" }),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#090b0f]/88 border border-white/15 font-display font-bold text-xs text-white leading-none",
+											children: [
+												player.position,
+												" · #",
+												player.jerseyNumber
+											]
+										}),
+										isHero ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#f2b72c] text-[#090b0f] font-bold text-[10px] flex items-center gap-0.5 leading-none",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "w-2.5 h-2.5" }), " HERO"]
+										}) : isStarting ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#2f80ed] text-white font-bold text-[10px] leading-none",
+											children: "XI"
+										}) : null,
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "absolute inset-x-2 bottom-2",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "font-display font-extrabold text-base text-white leading-tight truncate",
+												children: player.displayName
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-[10px] text-[#c3c8d4] truncate",
+												children: player.playStyle
+											})]
+										})
+									]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "p-2 flex flex-col gap-1.5",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-2 gap-1.5",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => handleSetHero(player),
+											disabled: isHero,
+											className: `min-h-[32px] px-1.5 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${isHero ? "bg-[#f2b72c]/20 text-[#ffe08a] border border-[#f2b72c]/40 cursor-default" : "bg-[#f2b72c] text-[#090b0f] hover:brightness-110"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(UserCheck, { className: "w-3 h-3" }), isHero ? "Active" : "Control"]
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => handleToggleStarter(player),
+											className: `min-h-[32px] px-1.5 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors ${isStarting ? "bg-white/10 border-white/20 text-white hover:bg-white/18" : "bg-[#090b0f] border-[#38bdf8]/50 text-[#38bdf8] hover:bg-[#38bdf8]/15"}`,
+											children: isHero ? "Locked" : isStarting ? "Bench" : "Start"
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => onOpenPlayerCard(player.id),
+										className: "min-h-[28px] rounded-lg text-[10px] font-semibold text-[#ffe08a] hover:bg-white/8 border border-white/10 cursor-pointer",
+										children: "Open Striker Card"
+									})]
+								})]
+							}, player.id);
+						})
+					})
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-white/10 bg-[#090b0f] shrink-0",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "text-xs text-[#a8adba]",
+						children: "Squad saved automatically on this device. Works 100% offline."
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						type: "button",
+						onClick: onClose,
+						className: "gold-button min-h-[40px] px-6 py-2 rounded-lg text-sm font-extrabold cursor-pointer whitespace-nowrap",
+						children: "Done · Ready for Kick Off"
+					})]
+				})
+			]
+		})
+	});
+};
 // src/components/TouchControls.tsx
 function haptic(ms = 14) {
 	try {
@@ -50293,6 +51013,8 @@ function App() {
 	const [world, setWorld] = import_react.useState(() => loadWorld());
 	const [scoutReport, setScoutReport] = import_react.useState(() => loadScoutReport());
 	const [tournament, setTournament] = import_react.useState(() => loadTournament());
+	const [squadSelection, setSquadSelection] = import_react.useState(() => loadSquadSelection());
+	const [squadModalOpen, setSquadModalOpen] = import_react.useState(false);
 	const [activeTab, setActiveTab] = import_react.useState("play");
 	const [inMatchView, setInMatchView] = import_react.useState(false);
 	const [mode, setMode] = import_react.useState("quick");
@@ -50336,6 +51058,46 @@ function App() {
 		tournament
 	]);
 	const rankInfo = import_react.useMemo(() => getRankForRespect(stats.respect), [stats.respect]);
+	const roster = DEFAULT_SQUAD_ROSTER;
+	const activeHeroPlayer = import_react.useMemo(() => findRosterPlayer(roster, squadSelection.heroId) || roster[0], [roster, squadSelection.heroId]);
+	const activeSquadPlayers = import_react.useMemo(() => getActiveSquadPlayers(roster, squadSelection, teamSize), [
+		roster,
+		squadSelection,
+		teamSize
+	]);
+	const viewedCardPlayer = import_react.useMemo(() => findRosterPlayer(roster, squadSelection.viewedCardPlayerId) || activeHeroPlayer, [
+		roster,
+		squadSelection.viewedCardPlayerId,
+		activeHeroPlayer
+	]);
+	const isCareerOwnerCard = Boolean(viewedCardPlayer.isDefaultHero);
+	const handleUpdateSquadSelection = import_react.useCallback((next) => {
+		setSquadSelection(next);
+		saveSquadSelection(next);
+	}, []);
+	const handleChangeTeamSize = import_react.useCallback((sz) => {
+		setTeamSize(sz);
+		try {
+			localStorage.setItem("ecss_team_size", String(sz));
+		} catch {}
+		setSquadSelection((prev) => {
+			const next = {
+				...prev,
+				squad3v3Ids: normalizeSquadIds(roster, prev.squad3v3Ids, prev.heroId, 3),
+				squad5v5Ids: normalizeSquadIds(roster, prev.squad5v5Ids, prev.heroId, 5)
+			};
+			saveSquadSelection(next);
+			return next;
+		});
+	}, [roster]);
+	const handleOpenPlayerCard = import_react.useCallback((playerId) => {
+		handleUpdateSquadSelection({
+			...squadSelection,
+			viewedCardPlayerId: playerId
+		});
+		setSquadModalOpen(false);
+		setActiveTab("card");
+	}, [handleUpdateSquadSelection, squadSelection]);
 	const latestRef = import_react.useRef({
 		profile,
 		world,
@@ -50477,7 +51239,9 @@ function App() {
 			homeClub,
 			awayClub,
 			profile,
-			world
+			world,
+			selectedSquad: activeSquadPlayers,
+			selectedHeroId: activeHeroPlayer.id
 		}, {
 			onHUDUpdate: (nextHud) => setHud(nextHud),
 			onCommentaryEvent: requestAICommentary,
@@ -50543,7 +51307,9 @@ function App() {
 			awayClub: opp,
 			profile,
 			world,
-			isTournamentFinal: isCupFinal
+			isTournamentFinal: isCupFinal,
+			selectedSquad: activeSquadPlayers,
+			selectedHeroId: activeHeroPlayer.id
 		});
 	};
 	const handleExitToHub = () => {
@@ -50618,240 +51384,370 @@ function App() {
 						className: "flex-1 overflow-y-auto px-5 md:px-10 py-6 md:py-10 pb-24 sm:pb-10",
 						children: [
 							activeTab === "play" && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "max-w-6xl mx-auto min-h-full flex flex-col justify-center py-2",
+								className: "max-w-6xl mx-auto min-h-full flex flex-col justify-center py-1 sm:py-2",
 								children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "max-w-2xl space-y-5",
-									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsx(OfflineBanner, {}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "space-y-3",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-													className: "text-xs font-semibold text-[#f2b72c] tracking-wide",
-													children: [
-														world.stadiumName,
-														" · ",
-														world.town,
-														", ",
-														world.province
-													]
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("h1", {
-													className: "font-display font-extrabold text-white leading-[0.95] tracking-tight",
-													style: {
-														fontSize: "clamp(2.8rem, 6vw, 4.9rem)",
-														textWrap: "balance"
-													},
-													children: [
-														"Play As Yourself.",
-														" ",
-														/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-															className: "gold-gradient-text",
-															children: "Play For Your Town."
-														})
-													]
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-													className: "text-base text-[#c3c8d4] max-w-xl leading-relaxed",
-													children: [
-														"Fast ",
-														teamSize,
-														"v",
-														teamSize,
-														" street football under the floodlights with real ball curve physics, wall rebounds, multilingual AI commentary, and Respect that can only be earned on the pitch."
-													]
-												})
-											]
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl",
-											children: [
-												[
-													"quick",
-													"Quick Match",
-													`${teamSize}v${teamSize} · 90s Floodlit`
-												],
-												[
-													"street",
-													"Street Kings",
-													`${teamSize}v${teamSize} Cage · +50% Respect`
-												],
-												[
-													"tournament",
-													"Community Cup",
-													`${teamSize}v${teamSize} · Semi → Final`
-												]
-											].map(([m, title, sub]) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-												onClick: () => setMode(m),
-												className: `p-3.5 rounded-xl border text-left transition-all cursor-pointer ${mode === m ? "bg-[#f2b72c]/16 border-[#f2b72c] text-white" : "bg-[#12151c]/88 border-white/12 text-[#a8adba] hover:border-white/30"}`,
-												children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "font-display font-bold text-lg leading-tight text-white",
-													children: title
-												}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-[11px] text-[#a8adba] mt-1",
-													children: sub
-												})]
-											}, m))
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "bg-[#12151c]/90 border border-white/12 rounded-xl p-4 max-w-xl space-y-4",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "flex items-center justify-between gap-4",
+									className: "grid grid-cols-1 md:grid-cols-12 gap-4 lg:gap-6 items-center",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "md:col-span-7 space-y-3.5 sm:space-y-4 min-w-0",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx(OfflineBanner, {}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "space-y-1.5 sm:space-y-2",
 												children: [
-													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-														className: "flex items-center gap-3 min-w-0",
-														children: [/* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
-															shortName: homeClub.shortName,
-															primaryHex: homeClub.primaryHex,
-															secondaryHex: homeClub.secondaryHex,
-															size: 44
-														}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															className: "min-w-0",
-															children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																className: "text-[11px] text-[#707787]",
-																children: "Your Club"
-															}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																className: "font-display font-bold text-lg text-white truncate",
-																children: homeClub.name
-															})]
-														})]
+													/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+														className: "text-[11px] sm:text-xs font-bold text-[#f2b72c] tracking-widest uppercase",
+														children: [
+															world.stadiumName,
+															" · ",
+															world.town,
+															", ",
+															world.province
+														]
 													}),
-													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-														className: "font-display font-extrabold text-lg text-[#f2b72c] shrink-0",
-														children: "VS"
+													/* @__PURE__ */ import_jsx_runtime.jsxs("h1", {
+														className: "font-display font-extrabold text-white leading-[0.92] tracking-tight uppercase",
+														style: {
+															fontSize: "clamp(2.25rem, 5vw, 4.4rem)",
+															textWrap: "balance"
+														},
+														children: [
+															"EC Super",
+															" ",
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: "gold-gradient-text",
+																children: "Strikers"
+															})
+														]
 													}),
-													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-														className: "flex items-center gap-3 min-w-0 justify-end text-right",
-														children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															className: "min-w-0",
-															children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																className: "text-[11px] text-[#707787]",
-																children: mode === "tournament" ? tournament?.round === "final" ? "Cup Final" : "Semi-Final" : "Opponent"
-															}), mode === "tournament" ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																className: "font-display font-bold text-lg text-white truncate",
-																children: awayClub.name
-															}) : /* @__PURE__ */ import_jsx_runtime.jsx("select", {
-																value: awayClub.id,
-																onChange: (e) => setSelectedOpponentId(e.target.value),
-																className: "bg-transparent font-display font-bold text-lg text-white focus:outline-none cursor-pointer text-right",
-																children: world.clubs.filter((c) => c.id !== homeClub.id).map((c) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
-																	value: c.id,
-																	className: "bg-[#12151c] text-white",
-																	children: c.name
-																}, c.id))
-															})]
-														}), /* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
-															shortName: awayClub.shortName,
-															primaryHex: awayClub.primaryHex,
-															secondaryHex: awayClub.secondaryHex,
-															size: 44
-														})]
+													/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+														className: "text-xs sm:text-sm text-[#c3c8d4] max-w-xl leading-snug",
+														children: [
+															"Play as yourself. Play for your town. Lead your custom ",
+															teamSize,
+															"v",
+															teamSize,
+															" squad under the floodlights with real ball curve physics and earned Respect."
+														]
 													})
 												]
-											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10 text-xs",
-												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-													className: "flex flex-wrap items-center gap-2",
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "grid grid-cols-3 gap-2 sm:gap-2.5",
+												children: [
+													[
+														"quick",
+														"Quick Match",
+														`${teamSize}v${teamSize} · 90s`
+													],
+													[
+														"street",
+														"Street Kings",
+														"Cage · +50%"
+													],
+													[
+														"tournament",
+														"Community Cup",
+														"Semi → Final"
+													]
+												].map(([m, title, sub]) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+													onClick: () => setMode(m),
+													className: `p-2.5 sm:p-3 rounded-xl border text-left transition-all cursor-pointer min-w-0 ${mode === m ? "bg-[#f2b72c]/18 border-[#f2b72c] text-white shadow-[0_0_20px_rgba(242,183,44,0.14)]" : "bg-[#0f1218]/92 border-white/12 text-[#a8adba] hover:border-white/30"}`,
 													children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-														className: "flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]",
-														children: [
-															"rookie",
-															"regular",
-															"legend"
-														].map((d) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-															onClick: () => setDifficulty(d),
-															className: `px-3 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${difficulty === d ? "bg-[#f2b72c] text-[#090b0f]" : "text-[#a8adba] hover:text-white"}`,
-															children: d
-														}, d))
+														className: "font-display font-extrabold text-sm sm:text-lg leading-tight text-white truncate",
+														children: title
 													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-														className: "flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]",
-														role: "group",
-														"aria-label": "Team size",
-														children: [3, 5].map((sz) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-															onClick: () => {
-																setTeamSize(sz);
-																try {
-																	localStorage.setItem("ecss_team_size", String(sz));
-																} catch {}
-															},
-															className: `px-2.5 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${teamSize === sz ? "bg-[#2f80ed] text-white" : "text-[#a8adba] hover:text-white"}`,
-															children: [
-																sz,
-																"v",
-																sz
-															]
-														}, sz))
+														className: "text-[10px] sm:text-[11px] text-[#f2b72c]/90 mt-0.5 truncate",
+														children: sub
 													})]
-												}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-													onClick: () => setCommentaryEnabled((v) => !v),
-													className: `text-xs font-medium cursor-pointer whitespace-nowrap ${commentaryEnabled ? "text-[#f2b72c]" : "text-[#707787]"}`,
-													children: ["AI Commentary: ", commentaryEnabled ? profile.commentaryLang : "Off"]
-												})]
-											})]
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex flex-wrap items-center gap-3 sm:gap-4 pt-1",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-												onClick: () => handleKickOff(),
-												className: "gold-button min-h-[48px] px-8 py-3.5 rounded-xl font-display font-extrabold text-xl tracking-wide flex items-center gap-2.5 cursor-pointer",
-												children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-5 h-5 fill-current" }), "Play Match"]
-											}), /* @__PURE__ */ import_jsx_runtime.jsx(PWAInstallButton, {})]
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex items-center gap-5 text-xs pt-1",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-[#707787]",
-													children: "Striker Rank"
-												}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-white font-semibold mt-0.5",
-													children: rankInfo.current.title
-												})] }),
-												/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-7 w-px bg-white/12" }),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-[#707787]",
-													children: "Respect"
-												}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-[#f2b72c] font-mono-num font-bold mt-0.5",
-													children: stats.respect.toLocaleString()
-												})] }),
-												/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-7 w-px bg-white/12" }),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "text-[#707787]",
-													children: "Record"
+												}, m))
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "bg-[#0e1117]/94 border border-[#f2b72c]/28 rounded-xl p-3 sm:p-3.5 space-y-3",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "flex items-center justify-between gap-2 sm:gap-4",
+													children: [
+														/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex items-center gap-2 sm:gap-3 min-w-0",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
+																shortName: homeClub.shortName,
+																primaryHex: homeClub.primaryHex,
+																secondaryHex: homeClub.secondaryHex,
+																size: 38
+															}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "min-w-0",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "text-[10px] text-[#707787] uppercase tracking-wider",
+																	children: "Your Club"
+																}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "font-display font-bold text-base sm:text-lg text-white truncate",
+																	children: homeClub.name
+																})]
+															})]
+														}),
+														/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "font-display font-extrabold text-base sm:text-lg text-[#f2b72c] shrink-0",
+															children: "VS"
+														}),
+														/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex items-center gap-2 sm:gap-3 min-w-0 justify-end text-right",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "min-w-0",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "text-[10px] text-[#707787] uppercase tracking-wider",
+																	children: mode === "tournament" ? tournament?.round === "final" ? "Cup Final" : "Semi-Final" : "Opponent"
+																}), mode === "tournament" ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "font-display font-bold text-base sm:text-lg text-white truncate",
+																	children: awayClub.name
+																}) : /* @__PURE__ */ import_jsx_runtime.jsx("select", {
+																	value: awayClub.id,
+																	onChange: (e) => setSelectedOpponentId(e.target.value),
+																	className: "bg-transparent font-display font-bold text-base sm:text-lg text-white focus:outline-none cursor-pointer text-right max-w-full",
+																	children: world.clubs.filter((c) => c.id !== homeClub.id).map((c) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+																		value: c.id,
+																		className: "bg-[#12151c] text-white",
+																		children: c.name
+																	}, c.id))
+																})]
+															}), /* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
+																shortName: awayClub.shortName,
+																primaryHex: awayClub.primaryHex,
+																secondaryHex: awayClub.secondaryHex,
+																size: 38
+															})]
+														})
+													]
 												}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-													className: "text-white font-mono-num font-semibold mt-0.5",
+													className: "flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10 text-xs",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex flex-wrap items-center gap-2",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "flex items-center gap-1 p-1 rounded-lg bg-[#090b0f]",
+															children: [
+																"rookie",
+																"regular",
+																"legend"
+															].map((d) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																onClick: () => setDifficulty(d),
+																className: `px-2.5 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${difficulty === d ? "bg-[#f2b72c] text-[#090b0f]" : "text-[#a8adba] hover:text-white"}`,
+																children: d
+															}, d))
+														}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "flex items-center gap-1 p-1 rounded-lg bg-[#090b0f]",
+															role: "group",
+															"aria-label": "Team size",
+															children: [3, 5].map((sz) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																onClick: () => handleChangeTeamSize(sz),
+																className: `px-2.5 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${teamSize === sz ? "bg-[#2f80ed] text-white" : "text-[#a8adba] hover:text-white"}`,
+																children: [
+																	sz,
+																	"v",
+																	sz
+																]
+															}, sz))
+														})]
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+														onClick: () => setCommentaryEnabled((v) => !v),
+														className: `text-[11px] font-medium cursor-pointer whitespace-nowrap ${commentaryEnabled ? "text-[#f2b72c]" : "text-[#707787]"}`,
+														children: ["Commentary: ", commentaryEnabled ? profile.commentaryLang : "Off"]
+													})]
+												})]
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex flex-wrap items-center gap-2.5 sm:gap-3",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+														onClick: () => handleKickOff(),
+														className: "gold-button min-h-[44px] sm:min-h-[48px] px-6 sm:px-7 py-2.5 sm:py-3 rounded-xl font-display font-extrabold text-lg sm:text-xl tracking-wide flex items-center gap-2 cursor-pointer",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4 sm:w-5 sm:h-5 fill-current" }), "Kick Off"]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+														type: "button",
+														onClick: () => setSquadModalOpen(true),
+														className: "min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#12161f] hover:bg-[#1a202c] border border-[#f2b72c]/55 text-[#ffe08a] font-display font-bold text-base sm:text-lg tracking-wide flex items-center gap-2 cursor-pointer transition-colors",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx(Users, { className: "w-4 h-4" }),
+															"Select Squad (",
+															activeSquadPlayers.length,
+															"/",
+															teamSize,
+															")"
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx(PWAInstallButton, {})
+												]
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex flex-wrap items-center gap-4 text-xs pt-0.5",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-[10px] uppercase tracking-wider text-[#707787]",
+														children: "Captain"
+													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-white font-semibold mt-0.5",
+														children: activeHeroPlayer.displayName
+													})] }),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-6 w-px bg-white/12" }),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-[10px] uppercase tracking-wider text-[#707787]",
+														children: "Rank"
+													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-white font-semibold mt-0.5",
+														children: rankInfo.current.title
+													})] }),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-6 w-px bg-white/12" }),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-[10px] uppercase tracking-wider text-[#707787]",
+														children: "Respect"
+													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-[#f2b72c] font-mono-num font-bold mt-0.5",
+														children: stats.respect.toLocaleString()
+													})] }),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-6 w-px bg-white/12" }),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "text-[10px] uppercase tracking-wider text-[#707787]",
+														children: "Record"
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "text-white font-mono-num font-semibold mt-0.5",
+														children: [
+															stats.wins,
+															"W · ",
+															stats.draws,
+															"D · ",
+															stats.losses,
+															"L"
+														]
+													})] })
+												]
+											}),
+											mode === "tournament" && tournament?.round === "champion" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "inline-flex items-center gap-3 px-4 py-2 rounded-lg bg-[#f2b72c]/15 border border-[#f2b72c]/50 text-xs",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsx(Trophy, { className: "w-4 h-4 text-[#f2b72c]" }),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+														className: "text-white font-semibold",
+														children: [
+															"Reigning ",
+															world.town,
+															" Community Cup Champion!"
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														onClick: handleResetCup,
+														className: "text-[#f2b72c] underline font-semibold cursor-pointer",
+														children: "New Cup"
+													})
+												]
+											})
+										]
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "md:col-span-5 space-y-3 min-w-0",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => handleOpenPlayerCard(activeHeroPlayer.id),
+											className: "group w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] cursor-pointer",
+											children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "grid grid-cols-12 items-stretch",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "col-span-5 relative aspect-[3/4] bg-[#090b0f] overflow-hidden",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+														src: activeHeroPlayer.portraitUrl,
+														alt: activeHeroPlayer.displayName,
+														className: "w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-r from-transparent to-[#0d1016]/75" })]
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "col-span-7 p-3.5 sm:p-4 flex flex-col justify-between bg-gradient-to-br from-[#12161e] to-[#090b0f]",
 													children: [
-														stats.wins,
-														"W · ",
-														stats.draws,
-														"D · ",
-														stats.losses,
-														"L"
+														/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex items-start justify-between gap-2",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#f2b72c]",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "w-3 h-3" }), " Controlled Hero"]
+															}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "font-display font-extrabold text-xl text-[#ffe08a] leading-none",
+																children: ["#", activeHeroPlayer.jerseyNumber]
+															})]
+														}),
+														/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "my-1.5 min-w-0",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																className: "font-display font-extrabold text-2xl sm:text-3xl text-white leading-tight truncate",
+																children: activeHeroPlayer.displayName
+															}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "text-[11px] text-[#f2b72c] font-semibold mt-0.5",
+																children: [
+																	activeHeroPlayer.position,
+																	" · ",
+																	activeHeroPlayer.playStyle
+																]
+															})]
+														}),
+														/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex items-center justify-between text-[10px] pt-2 border-t border-[#f2b72c]/25 text-[#a8adba]",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
+																homeClub.shortName,
+																" · ",
+																world.town
+															] }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: "text-[#ffe08a] font-semibold group-hover:underline",
+																children: "View Card →"
+															})]
+														})
 													]
-												})] })
-											]
-										}),
-										mode === "tournament" && tournament?.round === "champion" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#f2b72c]/15 border border-[#f2b72c]/50 text-xs",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsx(Trophy, { className: "w-4 h-4 text-[#f2b72c]" }),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-													className: "text-white font-semibold",
-													children: [
-														"You are the reigning ",
-														world.town,
-														" Community Cup Champion!"
-													]
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-													onClick: handleResetCup,
-													className: "text-[#f2b72c] underline font-semibold cursor-pointer",
-													children: "Start New Cup"
+												})]
+											})
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "bg-[#0e1117]/94 border border-white/12 rounded-xl p-3 space-y-2",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "text-[10px] font-bold uppercase tracking-widest text-[#f2b72c]",
+													children: ["Your Squad · Starting ", teamSize]
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => setSquadModalOpen(true),
+													className: "text-[11px] font-semibold text-white/85 hover:text-[#ffe08a] cursor-pointer",
+													children: "Edit Squad"
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: `grid gap-2 ${teamSize === 5 ? "grid-cols-5" : "grid-cols-3"}`,
+												children: activeSquadPlayers.map((p) => {
+													const isHero = p.id === activeHeroPlayer.id;
+													return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														onClick: () => handleOpenPlayerCard(p.id),
+														title: `Open ${p.displayName}'s Striker Card`,
+														className: `rounded-lg overflow-hidden border text-left transition-transform active:scale-95 cursor-pointer bg-[#090b0f] ${isHero ? "border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]" : "border-white/15 hover:border-[#f2b72c]/60"}`,
+														children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "relative aspect-[3/4] w-full overflow-hidden",
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+																	src: p.portraitUrl,
+																	alt: p.displayName,
+																	className: "w-full h-full object-cover object-top"
+																}),
+																/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-t from-black/95 via-transparent to-black/25" }),
+																/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																	className: "absolute top-1 left-1 px-1 rounded bg-black/80 text-[8px] font-bold text-[#ffe08a] leading-tight",
+																	children: p.position
+																}),
+																isHero && /* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "absolute top-1 right-1 w-2.5 h-2.5 text-[#f2b72c]" }),
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "absolute inset-x-1 bottom-1",
+																	children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[9px] font-bold text-white truncate leading-tight",
+																		children: p.displayName.split(" ")[0]
+																	}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "text-[8px] text-[#f2b72c] font-mono-num leading-none",
+																		children: ["#", p.jerseyNumber]
+																	})]
+																})
+															]
+														})
+													}, p.id);
 												})
-											]
-										})
-									]
+											})]
+										})]
+									})]
 								})
 							}),
 							activeTab === "world" && /* @__PURE__ */ import_jsx_runtime.jsx(PlayerBuilderPanel, {
@@ -50866,7 +51762,15 @@ function App() {
 								world,
 								club: homeClub,
 								scoutReport,
-								onUpdateScoutReport: handleSaveScout
+								onUpdateScoutReport: handleSaveScout,
+								roster,
+								selectedPlayer: viewedCardPlayer,
+								activeHeroId: activeHeroPlayer.id,
+								onSelectPlayer: (playerId) => handleUpdateSquadSelection({
+									...squadSelection,
+									viewedCardPlayerId: playerId
+								}),
+								isCareerOwner: isCareerOwnerCard
 							}),
 							activeTab === "ranks" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "max-w-4xl mx-auto space-y-6",
@@ -50962,6 +51866,15 @@ function App() {
 								})]
 							}, tab);
 						})
+					}),
+					squadModalOpen && /* @__PURE__ */ import_jsx_runtime.jsx(SquadSelectorModal, {
+						roster,
+						selection: squadSelection,
+						teamSize,
+						onChangeTeamSize: handleChangeTeamSize,
+						onUpdateSelection: handleUpdateSquadSelection,
+						onOpenPlayerCard: handleOpenPlayerCard,
+						onClose: () => setSquadModalOpen(false)
 					})
 				]
 			}),

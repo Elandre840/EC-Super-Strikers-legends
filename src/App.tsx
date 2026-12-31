@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Crown,
   Gamepad2,
   Pause,
   Play,
@@ -8,6 +9,7 @@ import {
   Shield,
   Trophy,
   User,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -24,18 +26,27 @@ import {
   PlayerProfile,
   RANK_LADDER,
   ScoutingReport,
+  SquadSelectionState,
   TeamSize,
   TournamentState,
   getRankForRespect,
 } from './types';
 import {
+  DEFAULT_SQUAD_ROSTER,
+  findRosterPlayer,
+  getActiveSquadPlayers,
+  normalizeSquadIds,
+} from './data/roster';
+import {
   loadProfile,
   loadScoutReport,
+  loadSquadSelection,
   loadStats,
   loadTournament,
   loadWorld,
   saveProfile,
   saveScoutReport,
+  saveSquadSelection,
   saveStats,
   saveTournament,
   saveWorld,
@@ -44,6 +55,7 @@ import { StreetFootballEngine } from './game/engine';
 import { ClubBadge } from './components/ClubBadge';
 import { StrikerCard } from './components/StrikerCard';
 import { PlayerBuilderPanel } from './components/PlayerBuilderPanel';
+import { SquadSelectorModal } from './components/SquadSelectorModal';
 import { TouchControls } from './components/TouchControls';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -87,6 +99,8 @@ export default function App() {
   const [world, setWorld] = useState<HometownWorld>(() => loadWorld());
   const [scoutReport, setScoutReport] = useState<ScoutingReport | null>(() => loadScoutReport());
   const [tournament, setTournament] = useState<TournamentState | null>(() => loadTournament());
+  const [squadSelection, setSquadSelection] = useState<SquadSelectionState>(() => loadSquadSelection());
+  const [squadModalOpen, setSquadModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HubTab>('play');
   const [inMatchView, setInMatchView] = useState(false);
@@ -131,6 +145,60 @@ export default function App() {
   }, [world, selectedOpponentId, homeClub.id, mode, tournament]);
 
   const rankInfo = useMemo(() => getRankForRespect(stats.respect), [stats.respect]);
+
+  // Derived configurable roster selections (always valid, zero hardcoded indices)
+  const roster = DEFAULT_SQUAD_ROSTER;
+  const activeHeroPlayer = useMemo(
+    () => findRosterPlayer(roster, squadSelection.heroId) || roster[0],
+    [roster, squadSelection.heroId],
+  );
+  const activeSquadPlayers = useMemo(
+    () => getActiveSquadPlayers(roster, squadSelection, teamSize),
+    [roster, squadSelection, teamSize],
+  );
+  const viewedCardPlayer = useMemo(
+    () => findRosterPlayer(roster, squadSelection.viewedCardPlayerId) || activeHeroPlayer,
+    [roster, squadSelection.viewedCardPlayerId, activeHeroPlayer],
+  );
+  const isCareerOwnerCard = Boolean(viewedCardPlayer.isDefaultHero);
+
+  const handleUpdateSquadSelection = useCallback((next: SquadSelectionState) => {
+    setSquadSelection(next);
+    saveSquadSelection(next);
+  }, []);
+
+  const handleChangeTeamSize = useCallback(
+    (sz: TeamSize) => {
+      setTeamSize(sz);
+      try {
+        localStorage.setItem('ecss_team_size', String(sz));
+      } catch {
+        // ignore storage failure
+      }
+      setSquadSelection((prev) => {
+        const next: SquadSelectionState = {
+          ...prev,
+          squad3v3Ids: normalizeSquadIds(roster, prev.squad3v3Ids, prev.heroId, 3),
+          squad5v5Ids: normalizeSquadIds(roster, prev.squad5v5Ids, prev.heroId, 5),
+        };
+        saveSquadSelection(next);
+        return next;
+      });
+    },
+    [roster],
+  );
+
+  const handleOpenPlayerCard = useCallback(
+    (playerId: string) => {
+      handleUpdateSquadSelection({
+        ...squadSelection,
+        viewedCardPlayerId: playerId,
+      });
+      setSquadModalOpen(false);
+      setActiveTab('card');
+    },
+    [handleUpdateSquadSelection, squadSelection],
+  );
 
   // Keep refs updated for engine callbacks without re-mounting WebGL!
   const latestRef = useRef({ profile, world, homeClub, awayClub, commentaryEnabled, mode, tournament });
@@ -281,6 +349,8 @@ export default function App() {
         awayClub,
         profile,
         world,
+        selectedSquad: activeSquadPlayers,
+        selectedHeroId: activeHeroPlayer.id,
       },
       {
         onHUDUpdate: (nextHud) => setHud(nextHud),
@@ -361,6 +431,8 @@ export default function App() {
       profile,
       world,
       isTournamentFinal: isCupFinal,
+      selectedSquad: activeSquadPlayers,
+      selectedHeroId: activeHeroPlayer.id,
     });
   };
 
@@ -461,210 +533,326 @@ export default function App() {
           {/* Main Hub Body (extra bottom padding on mobile for thumb tab bar) */}
           <main className="flex-1 overflow-y-auto px-5 md:px-10 py-6 md:py-10 pb-24 sm:pb-10">
             {activeTab === 'play' && (
-              <div className="max-w-6xl mx-auto min-h-full flex flex-col justify-center py-2">
-                <div className="max-w-2xl space-y-5">
-                  <OfflineBanner />
-                  <div className="space-y-3">
-                    <p className="text-xs font-semibold text-[#f2b72c] tracking-wide">
-                      {world.stadiumName} · {world.town}, {world.province}
-                    </p>
-                    <h1
-                      className="font-display font-extrabold text-white leading-[0.95] tracking-tight"
-                      style={{ fontSize: 'clamp(2.8rem, 6vw, 4.9rem)', textWrap: 'balance' }}
-                    >
-                      Play As Yourself.{' '}
-                      <span className="gold-gradient-text">Play For Your Town.</span>
-                    </h1>
-                    <p className="text-base text-[#c3c8d4] max-w-xl leading-relaxed">
-                      Fast {teamSize}v{teamSize} street football under the floodlights with real ball curve physics, wall rebounds, multilingual AI commentary, and Respect that can only be earned on the pitch.
-                    </p>
-                  </div>
-
-                  {/* Mode Segmented Selector */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
-                    {(
-                      [
-                        ['quick', 'Quick Match', `${teamSize}v${teamSize} · 90s Floodlit`],
-                        ['street', 'Street Kings', `${teamSize}v${teamSize} Cage · +50% Respect`],
-                        ['tournament', 'Community Cup', `${teamSize}v${teamSize} · Semi → Final`],
-                      ] as Array<[GameMode, string, string]>
-                    ).map(([m, title, sub]) => (
-                      <button
-                        key={m}
-                        onClick={() => setMode(m)}
-                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          mode === m
-                            ? 'bg-[#f2b72c]/16 border-[#f2b72c] text-white'
-                            : 'bg-[#12151c]/88 border-white/12 text-[#a8adba] hover:border-white/30'
-                        }`}
+              <div className="max-w-6xl mx-auto min-h-full flex flex-col justify-center py-1 sm:py-2">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 lg:gap-6 items-center">
+                  {/* Left Column: Black & Gold Branding, Modes, Matchup & CTA */}
+                  <div className="md:col-span-7 space-y-3.5 sm:space-y-4 min-w-0">
+                    <OfflineBanner />
+                    <div className="space-y-1.5 sm:space-y-2">
+                      <p className="text-[11px] sm:text-xs font-bold text-[#f2b72c] tracking-widest uppercase">
+                        {world.stadiumName} · {world.town}, {world.province}
+                      </p>
+                      <h1
+                        className="font-display font-extrabold text-white leading-[0.92] tracking-tight uppercase"
+                        style={{ fontSize: 'clamp(2.25rem, 5vw, 4.4rem)', textWrap: 'balance' }}
                       >
-                        <div className="font-display font-bold text-lg leading-tight text-white">
-                          {title}
-                        </div>
-                        <div className="text-[11px] text-[#a8adba] mt-1">{sub}</div>
-                      </button>
-                    ))}
-                  </div>
+                        EC Super{' '}
+                        <span className="gold-gradient-text">Strikers</span>
+                      </h1>
+                      <p className="text-xs sm:text-sm text-[#c3c8d4] max-w-xl leading-snug">
+                        Play as yourself. Play for your town. Lead your custom {teamSize}v{teamSize} squad under the floodlights with real ball curve physics and earned Respect.
+                      </p>
+                    </div>
 
-                  {/* Matchup Strip */}
-                  <div className="bg-[#12151c]/90 border border-white/12 rounded-xl p-4 max-w-xl space-y-4">
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ClubBadge
-                          shortName={homeClub.shortName}
-                          primaryHex={homeClub.primaryHex}
-                          secondaryHex={homeClub.secondaryHex}
-                          size={44}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[11px] text-[#707787]">Your Club</div>
-                          <div className="font-display font-bold text-lg text-white truncate">
-                            {homeClub.name}
+                    {/* Mode Segmented Selector */}
+                    <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                      {(
+                        [
+                          ['quick', 'Quick Match', `${teamSize}v${teamSize} · 90s`],
+                          ['street', 'Street Kings', 'Cage · +50%'],
+                          ['tournament', 'Community Cup', 'Semi → Final'],
+                        ] as Array<[GameMode, string, string]>
+                      ).map(([m, title, sub]) => (
+                        <button
+                          key={m}
+                          onClick={() => setMode(m)}
+                          className={`p-2.5 sm:p-3 rounded-xl border text-left transition-all cursor-pointer min-w-0 ${
+                            mode === m
+                              ? 'bg-[#f2b72c]/18 border-[#f2b72c] text-white shadow-[0_0_20px_rgba(242,183,44,0.14)]'
+                              : 'bg-[#0f1218]/92 border-white/12 text-[#a8adba] hover:border-white/30'
+                          }`}
+                        >
+                          <div className="font-display font-extrabold text-sm sm:text-lg leading-tight text-white truncate">
+                            {title}
                           </div>
-                        </div>
-                      </div>
+                          <div className="text-[10px] sm:text-[11px] text-[#f2b72c]/90 mt-0.5 truncate">{sub}</div>
+                        </button>
+                      ))}
+                    </div>
 
-                      <div className="font-display font-extrabold text-lg text-[#f2b72c] shrink-0">
-                        VS
-                      </div>
-
-                      <div className="flex items-center gap-3 min-w-0 justify-end text-right">
-                        <div className="min-w-0">
-                          <div className="text-[11px] text-[#707787]">
-                            {mode === 'tournament'
-                              ? tournament?.round === 'final'
-                                ? 'Cup Final'
-                                : 'Semi-Final'
-                              : 'Opponent'}
-                          </div>
-                          {mode === 'tournament' ? (
-                            <div className="font-display font-bold text-lg text-white truncate">
-                              {awayClub.name}
+                    {/* Matchup Strip */}
+                    <div className="bg-[#0e1117]/94 border border-[#f2b72c]/28 rounded-xl p-3 sm:p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2 sm:gap-4">
+                        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                          <ClubBadge
+                            shortName={homeClub.shortName}
+                            primaryHex={homeClub.primaryHex}
+                            secondaryHex={homeClub.secondaryHex}
+                            size={38}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-[#707787] uppercase tracking-wider">Your Club</div>
+                            <div className="font-display font-bold text-base sm:text-lg text-white truncate">
+                              {homeClub.name}
                             </div>
-                          ) : (
-                            <select
-                              value={awayClub.id}
-                              onChange={(e) => setSelectedOpponentId(e.target.value)}
-                              className="bg-transparent font-display font-bold text-lg text-white focus:outline-none cursor-pointer text-right"
-                            >
-                              {world.clubs
-                                .filter((c) => c.id !== homeClub.id)
-                                .map((c) => (
-                                  <option key={c.id} value={c.id} className="bg-[#12151c] text-white">
-                                    {c.name}
-                                  </option>
-                                ))}
-                            </select>
-                          )}
+                          </div>
                         </div>
-                        <ClubBadge
-                          shortName={awayClub.shortName}
-                          primaryHex={awayClub.primaryHex}
-                          secondaryHex={awayClub.secondaryHex}
-                          size={44}
-                        />
+
+                        <div className="font-display font-extrabold text-base sm:text-lg text-[#f2b72c] shrink-0">
+                          VS
+                        </div>
+
+                        <div className="flex items-center gap-2 sm:gap-3 min-w-0 justify-end text-right">
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-[#707787] uppercase tracking-wider">
+                              {mode === 'tournament'
+                                ? tournament?.round === 'final'
+                                  ? 'Cup Final'
+                                  : 'Semi-Final'
+                                : 'Opponent'}
+                            </div>
+                            {mode === 'tournament' ? (
+                              <div className="font-display font-bold text-base sm:text-lg text-white truncate">
+                                {awayClub.name}
+                              </div>
+                            ) : (
+                              <select
+                                value={awayClub.id}
+                                onChange={(e) => setSelectedOpponentId(e.target.value)}
+                                className="bg-transparent font-display font-bold text-base sm:text-lg text-white focus:outline-none cursor-pointer text-right max-w-full"
+                              >
+                                {world.clubs
+                                  .filter((c) => c.id !== homeClub.id)
+                                  .map((c) => (
+                                    <option key={c.id} value={c.id} className="bg-[#12151c] text-white">
+                                      {c.name}
+                                    </option>
+                                  ))}
+                              </select>
+                            )}
+                          </div>
+                          <ClubBadge
+                            shortName={awayClub.shortName}
+                            primaryHex={awayClub.primaryHex}
+                            secondaryHex={awayClub.secondaryHex}
+                            size={38}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Difficulty, Team Size (3v3 / 5v5) & Commentary quick toggles */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#090b0f]">
+                            {(['rookie', 'regular', 'legend'] as Difficulty[]).map((d) => (
+                              <button
+                                key={d}
+                                onClick={() => setDifficulty(d)}
+                                className={`px-2.5 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                                  difficulty === d
+                                    ? 'bg-[#f2b72c] text-[#090b0f]'
+                                    : 'text-[#a8adba] hover:text-white'
+                                }`}
+                              >
+                                {d}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#090b0f]" role="group" aria-label="Team size">
+                            {([3, 5] as TeamSize[]).map((sz) => (
+                              <button
+                                key={sz}
+                                onClick={() => handleChangeTeamSize(sz)}
+                                className={`px-2.5 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                                  teamSize === sz
+                                    ? 'bg-[#2f80ed] text-white'
+                                    : 'text-[#a8adba] hover:text-white'
+                                }`}
+                              >
+                                {sz}v{sz}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setCommentaryEnabled((v) => !v)}
+                          className={`text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                            commentaryEnabled ? 'text-[#f2b72c]' : 'text-[#707787]'
+                          }`}
+                        >
+                          Commentary: {commentaryEnabled ? profile.commentaryLang : 'Off'}
+                        </button>
                       </div>
                     </div>
 
-                    {/* Difficulty, Team Size (3v3 / 5v5) & Commentary quick toggles */}
-                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]">
-                          {(['rookie', 'regular', 'legend'] as Difficulty[]).map((d) => (
-                            <button
-                              key={d}
-                              onClick={() => setDifficulty(d)}
-                              className={`px-3 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                                difficulty === d
-                                  ? 'bg-[#f2b72c] text-[#090b0f]'
-                                  : 'text-[#a8adba] hover:text-white'
-                              }`}
-                            >
-                              {d}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]" role="group" aria-label="Team size">
-                          {([3, 5] as TeamSize[]).map((sz) => (
-                            <button
-                              key={sz}
-                              onClick={() => {
-                                setTeamSize(sz);
-                                try {
-                                  localStorage.setItem('ecss_team_size', String(sz));
-                                } catch {
-                                  // ignore storage failure
-                                }
-                              }}
-                              className={`px-2.5 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                                teamSize === sz
-                                  ? 'bg-[#2f80ed] text-white'
-                                  : 'text-[#a8adba] hover:text-white'
-                              }`}
-                            >
-                              {sz}v{sz}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                    {/* Primary Actions: Kick Off + Select Squad + Install */}
+                    <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                       <button
-                        onClick={() => setCommentaryEnabled((v) => !v)}
-                        className={`text-xs font-medium cursor-pointer whitespace-nowrap ${
-                          commentaryEnabled ? 'text-[#f2b72c]' : 'text-[#707787]'
-                        }`}
+                        onClick={() => handleKickOff()}
+                        className="gold-button min-h-[44px] sm:min-h-[48px] px-6 sm:px-7 py-2.5 sm:py-3 rounded-xl font-display font-extrabold text-lg sm:text-xl tracking-wide flex items-center gap-2 cursor-pointer"
                       >
-                        AI Commentary: {commentaryEnabled ? profile.commentaryLang : 'Off'}
+                        <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                        Kick Off
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setSquadModalOpen(true)}
+                        className="min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#12161f] hover:bg-[#1a202c] border border-[#f2b72c]/55 text-[#ffe08a] font-display font-bold text-base sm:text-lg tracking-wide flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <Users className="w-4 h-4" />
+                        Select Squad ({activeSquadPlayers.length}/{teamSize})
+                      </button>
+                      <PWAInstallButton />
                     </div>
-                  </div>
 
-                  {/* Primary CTA + Install App + Quick Career Summary */}
-                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-1">
-                    <button
-                      onClick={() => handleKickOff()}
-                      className="gold-button min-h-[48px] px-8 py-3.5 rounded-xl font-display font-extrabold text-xl tracking-wide flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Play className="w-5 h-5 fill-current" />
-                      Play Match
-                    </button>
-                    <PWAInstallButton />
-                  </div>
-
-                  <div className="flex items-center gap-5 text-xs pt-1">
+                    {/* Compact Career Strip */}
+                    <div className="flex flex-wrap items-center gap-4 text-xs pt-0.5">
                       <div>
-                        <div className="text-[#707787]">Striker Rank</div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#707787]">Captain</div>
+                        <div className="text-white font-semibold mt-0.5">{activeHeroPlayer.displayName}</div>
+                      </div>
+                      <div className="h-6 w-px bg-white/12" />
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#707787]">Rank</div>
                         <div className="text-white font-semibold mt-0.5">{rankInfo.current.title}</div>
                       </div>
-                      <div className="h-7 w-px bg-white/12" />
+                      <div className="h-6 w-px bg-white/12" />
                       <div>
-                        <div className="text-[#707787]">Respect</div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#707787]">Respect</div>
                         <div className="text-[#f2b72c] font-mono-num font-bold mt-0.5">
                           {stats.respect.toLocaleString()}
                         </div>
                       </div>
-                      <div className="h-7 w-px bg-white/12" />
+                      <div className="h-6 w-px bg-white/12" />
                       <div>
-                        <div className="text-[#707787]">Record</div>
+                        <div className="text-[10px] uppercase tracking-wider text-[#707787]">Record</div>
                         <div className="text-white font-mono-num font-semibold mt-0.5">
                           {stats.wins}W · {stats.draws}D · {stats.losses}L
                         </div>
                       </div>
                     </div>
 
-                  {mode === 'tournament' && tournament?.round === 'champion' && (
-                    <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#f2b72c]/15 border border-[#f2b72c]/50 text-xs">
-                      <Trophy className="w-4 h-4 text-[#f2b72c]" />
-                      <span className="text-white font-semibold">
-                        You are the reigning {world.town} Community Cup Champion!
-                      </span>
-                      <button
-                        onClick={handleResetCup}
-                        className="text-[#f2b72c] underline font-semibold cursor-pointer"
+                    {mode === 'tournament' && tournament?.round === 'champion' && (
+                      <div className="inline-flex items-center gap-3 px-4 py-2 rounded-lg bg-[#f2b72c]/15 border border-[#f2b72c]/50 text-xs">
+                        <Trophy className="w-4 h-4 text-[#f2b72c]" />
+                        <span className="text-white font-semibold">
+                          Reigning {world.town} Community Cup Champion!
+                        </span>
+                        <button
+                          onClick={handleResetCup}
+                          className="text-[#f2b72c] underline font-semibold cursor-pointer"
+                        >
+                          New Cup
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Hero Portrait Showcase + Active Squad Strip */}
+                  <div className="md:col-span-5 space-y-3 min-w-0">
+                    {/* Selected Captain / Hero Card Spotlight */}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPlayerCard(activeHeroPlayer.id)}
+                      className="group w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] cursor-pointer"
+                    >
+                      <div className="grid grid-cols-12 items-stretch">
+                        <div className="col-span-5 relative aspect-[3/4] bg-[#090b0f] overflow-hidden">
+                          <img
+                            src={activeHeroPlayer.portraitUrl}
+                            alt={activeHeroPlayer.displayName}
+                            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-r from-transparent to-[#0d1016]/75" />
+                        </div>
+                        <div className="col-span-7 p-3.5 sm:p-4 flex flex-col justify-between bg-gradient-to-br from-[#12161e] to-[#090b0f]">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#f2b72c]">
+                              <Crown className="w-3 h-3" /> Controlled Hero
+                            </span>
+                            <span className="font-display font-extrabold text-xl text-[#ffe08a] leading-none">
+                              #{activeHeroPlayer.jerseyNumber}
+                            </span>
+                          </div>
+                          <div className="my-1.5 min-w-0">
+                            <div className="font-display font-extrabold text-2xl sm:text-3xl text-white leading-tight truncate">
+                              {activeHeroPlayer.displayName}
+                            </div>
+                            <div className="text-[11px] text-[#f2b72c] font-semibold mt-0.5">
+                              {activeHeroPlayer.position} · {activeHeroPlayer.playStyle}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] pt-2 border-t border-[#f2b72c]/25 text-[#a8adba]">
+                            <span>{homeClub.shortName} · {world.town}</span>
+                            <span className="text-[#ffe08a] font-semibold group-hover:underline">
+                              View Card →
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Active Starting Squad Lineup Row */}
+                    <div className="bg-[#0e1117]/94 border border-white/12 rounded-xl p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-[#f2b72c]">
+                          Your Squad · Starting {teamSize}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSquadModalOpen(true)}
+                          className="text-[11px] font-semibold text-white/85 hover:text-[#ffe08a] cursor-pointer"
+                        >
+                          Edit Squad
+                        </button>
+                      </div>
+                      <div
+                        className={`grid gap-2 ${
+                          teamSize === 5 ? 'grid-cols-5' : 'grid-cols-3'
+                        }`}
                       >
-                        Start New Cup
-                      </button>
+                        {activeSquadPlayers.map((p) => {
+                          const isHero = p.id === activeHeroPlayer.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => handleOpenPlayerCard(p.id)}
+                              title={`Open ${p.displayName}'s Striker Card`}
+                              className={`rounded-lg overflow-hidden border text-left transition-transform active:scale-95 cursor-pointer bg-[#090b0f] ${
+                                isHero
+                                  ? 'border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]'
+                                  : 'border-white/15 hover:border-[#f2b72c]/60'
+                              }`}
+                            >
+                              <div className="relative aspect-[3/4] w-full overflow-hidden">
+                                <img
+                                  src={p.portraitUrl}
+                                  alt={p.displayName}
+                                  className="w-full h-full object-cover object-top"
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-transparent to-black/25" />
+                                <span className="absolute top-1 left-1 px-1 rounded bg-black/80 text-[8px] font-bold text-[#ffe08a] leading-tight">
+                                  {p.position}
+                                </span>
+                                {isHero && (
+                                  <Crown className="absolute top-1 right-1 w-2.5 h-2.5 text-[#f2b72c]" />
+                                )}
+                                <div className="absolute inset-x-1 bottom-1">
+                                  <div className="text-[9px] font-bold text-white truncate leading-tight">
+                                    {p.displayName.split(' ')[0]}
+                                  </div>
+                                  <div className="text-[8px] text-[#f2b72c] font-mono-num leading-none">
+                                    #{p.jerseyNumber}
+                                  </div>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               </div>
             )}
@@ -686,6 +874,16 @@ export default function App() {
                 club={homeClub}
                 scoutReport={scoutReport}
                 onUpdateScoutReport={handleSaveScout}
+                roster={roster}
+                selectedPlayer={viewedCardPlayer}
+                activeHeroId={activeHeroPlayer.id}
+                onSelectPlayer={(playerId) =>
+                  handleUpdateSquadSelection({
+                    ...squadSelection,
+                    viewedCardPlayerId: playerId,
+                  })
+                }
+                isCareerOwner={isCareerOwnerCard}
               />
             )}
 
@@ -781,6 +979,19 @@ export default function App() {
               );
             })}
           </nav>
+
+          {/* 10-Player Squad Selection Modal */}
+          {squadModalOpen && (
+            <SquadSelectorModal
+              roster={roster}
+              selection={squadSelection}
+              teamSize={teamSize}
+              onChangeTeamSize={handleChangeTeamSize}
+              onUpdateSelection={handleUpdateSquadSelection}
+              onOpenPlayerCard={handleOpenPlayerCard}
+              onClose={() => setSquadModalOpen(false)}
+            />
+          )}
         </div>
       )}
 

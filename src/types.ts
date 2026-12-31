@@ -21,6 +21,33 @@ export interface PlayerProfile {
   favoriteClubId: string;
 }
 
+export type RosterPosition = 'GK' | 'DF' | 'MF' | 'ST';
+
+export interface RosterPlayer {
+  id: string;
+  displayName: string;
+  nickname: string;
+  jerseyNumber: number;
+  position: RosterPosition;
+  portraitUrl: string;
+  clubId: string;
+  preferredFoot: 'Right' | 'Left' | 'Both';
+  playStyle: PlayStyle;
+  skinTone: string;
+  hairColor: string;
+  bootColor: string;
+  source: 'built-in' | 'custom';
+  isDefaultHero?: boolean;
+}
+
+export interface SquadSelectionState {
+  version: number;
+  heroId: string;
+  squad3v3Ids: string[];
+  squad5v5Ids: string[];
+  viewedCardPlayerId: string;
+}
+
 export interface Club {
   id: string;
   name: string;
