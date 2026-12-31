@@ -1,5 +1,6 @@
 export type GameMode = 'quick' | 'street' | 'tournament';
 export type Difficulty = 'rookie' | 'regular' | 'legend';
+export type TeamSize = 3 | 5;
 export type CommentaryLang = 'English' | 'isiXhosa' | 'Afrikaans';
 export type Position = 'ST' | 'CAM' | 'LW' | 'CM' | 'RB';
 export type PlayStyle = 'Speed Finisher' | 'Street Trickster' | 'Clinical Striker' | 'Box-to-Box';
@@ -92,6 +93,7 @@ export interface ScoutingReport {
 
 export interface MatchSummary {
   mode: GameMode;
+  teamSize?: TeamSize;
   homeClub: Club;
   awayClub: Club;
   scoreHome: number;
@@ -128,6 +130,7 @@ export interface LiveHUDState {
   trickStreak: number;
   muted: boolean;
   paused: boolean;
+  teamSize: TeamSize;
 }
 
 export interface CommentaryLine {
@@ -173,7 +176,7 @@ export const DEFAULT_QONCE_WORLD: HometownWorld = {
       primaryHex: '#f2b72c',
       secondaryHex: '#15181f',
       rating: 79,
-      teammates: ['Lundi M.', 'Diego T.', 'Chesnique T.'],
+      teammates: ['Lundi M.', 'Diego T.', 'Chesnique T.', 'Letisha T.', 'Elsandre T.'],
     },
     {
       id: 'breidbach-utd',
@@ -185,7 +188,7 @@ export const DEFAULT_QONCE_WORLD: HometownWorld = {
       primaryHex: '#2f80ed',
       secondaryHex: '#f6f4ee',
       rating: 78,
-      teammates: ['Siyabonga K.', 'Kamo P.', 'Brandon V.'],
+      teammates: ['Siyabonga K.', 'Kamo P.', 'Brandon V.', 'Devon A.', 'Liam J.'],
     },
     {
       id: 'zwelitsha-arrows',
@@ -197,7 +200,7 @@ export const DEFAULT_QONCE_WORLD: HometownWorld = {
       primaryHex: '#22c55e',
       secondaryHex: '#111827',
       rating: 80,
-      teammates: ['Thabo N.', 'Anathi S.', 'Lukhanyo D.'],
+      teammates: ['Thabo N.', 'Anathi S.', 'Lukhanyo D.', 'Sanele M.', 'Bonga K.'],
     },
     {
       id: 'zone-14',
@@ -209,7 +212,7 @@ export const DEFAULT_QONCE_WORLD: HometownWorld = {
       primaryHex: '#e04f3e',
       secondaryHex: '#16161a',
       rating: 82,
-      teammates: ['Mpho R.', 'Buhle G.', 'Sipho Z.'],
+      teammates: ['Mpho R.', 'Buhle G.', 'Sipho Z.', 'Ayanda N.', 'Tshepo L.'],
     },
     {
       id: 'buffalo-rangers',
@@ -221,7 +224,7 @@ export const DEFAULT_QONCE_WORLD: HometownWorld = {
       primaryHex: '#e5e7eb',
       secondaryHex: '#1d4ed8',
       rating: 76,
-      teammates: ['Yanga M.', 'Tiaan B.', 'Rethabile M.'],
+      teammates: ['Yanga M.', 'Tiaan B.', 'Rethabile M.', 'Kobus V.', 'Xola P.'],
     },
   ],
 };

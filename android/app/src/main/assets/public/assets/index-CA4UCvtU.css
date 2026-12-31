@@ -656,6 +656,10 @@
     min-height: 48px;
   }
 
+  .min-h-full {
+    min-height: 100%;
+  }
+
   .w-2\.5 {
     width: calc(var(--spacing) * 2.5);
   }
@@ -1215,6 +1219,10 @@
 
   .bg-\[\#1c1608\] {
     background-color: #1c1608;
+  }
+
+  .bg-\[\#2f80ed\] {
+    background-color: #2f80ed;
   }
 
   .bg-\[\#2f80ed\]\/85 {

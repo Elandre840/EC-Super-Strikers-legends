@@ -8,6 +8,7 @@ import {
   LiveHUDState,
   MatchSummary,
   PlayerProfile,
+  TeamSize,
 } from '../types';
 import { buildQonceArena, ArenaBuild } from './arena';
 import { createPlayerRig, PlayerRig } from './playerModel';
@@ -30,6 +31,7 @@ export interface EngineCallbacks {
 export interface EngineConfig {
   mode: GameMode;
   difficulty: Difficulty;
+  teamSize: TeamSize;
   homeClub: Club;
   awayClub: Club;
   profile: PlayerProfile;
@@ -37,11 +39,14 @@ export interface EngineConfig {
   isTournamentFinal?: boolean;
 }
 
+type PlayerRole = 'keeper' | 'defender' | 'midfielder' | 'striker';
+
 interface SimPlayer {
   id: string;
   name: string;
   team: 'home' | 'away';
-  role: 'keeper' | 'defender' | 'striker';
+  role: PlayerRole;
+  laneBias: number; // -1 = top/left wing, 0 = central, +1 = bottom/right wing
   isHero: boolean;
   x: number;
   z: number;
@@ -105,13 +110,19 @@ export class StreetFootballEngine {
   private callbacks: EngineCallbacks;
   private config: EngineConfig;
 
-  // Pitch dimensions
-  private halfW = 13;
-  private halfH = 8;
-  private goalHalfWidth = 2.45;
-  private goalHeight = 2.15;
-  private goalDepth = 1.6;
+  // Pitch dimensions & active format
+  private teamSize: TeamSize = 3;
+  private halfW = 15.4;
+  private halfH = 9.6;
+  private goalHalfWidth = 2.75;
+  private goalHeight = 2.3;
+  private goalDepth = 1.65;
   private ballRadius = 0.23;
+
+  // Dynamic lighting references (rescaled with pitch size)
+  private keyLight!: THREE.DirectionalLight;
+  private floodPoolLeft!: THREE.PointLight;
+  private floodPoolRight!: THREE.PointLight;
 
   // Arena & entities
   private arena: ArenaBuild | null = null;
@@ -257,24 +268,27 @@ export class StreetFootballEngine {
     key.castShadow = !this.isSoftwareGl;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 4;
-    key.shadow.camera.far = 75;
-    key.shadow.camera.left = -22;
-    key.shadow.camera.right = 22;
-    key.shadow.camera.top = 18;
-    key.shadow.camera.bottom = -18;
+    key.shadow.camera.far = 90;
+    key.shadow.camera.left = -26;
+    key.shadow.camera.right = 26;
+    key.shadow.camera.top = 20;
+    key.shadow.camera.bottom = -20;
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.03;
+    this.keyLight = key;
     this.scene.add(key);
 
     const rim = new THREE.DirectionalLight('#7ea8ff', 0.85);
     rim.position.set(-18, 14, -18);
     this.scene.add(rim);
 
-    // Warm corner floodlight accent pools
-    const p1 = new THREE.PointLight('#ffbf5c', 22, 42, 1.4);
-    p1.position.set(-14, 12, -10);
-    const p2 = new THREE.PointLight('#ffbf5c', 22, 42, 1.4);
-    p2.position.set(14, 12, -10);
+    // Warm corner floodlight accent pools (positioned dynamically per pitch size)
+    const p1 = new THREE.PointLight('#ffbf5c', 26, 54, 1.35);
+    p1.position.set(-16, 13, -11);
+    const p2 = new THREE.PointLight('#ffbf5c', 26, 54, 1.35);
+    p2.position.set(16, 13, -11);
+    this.floodPoolLeft = p1;
+    this.floodPoolRight = p2;
     this.scene.add(p1, p2);
 
     this.contactShadowTex = createContactShadowTexture();
@@ -381,13 +395,41 @@ export class StreetFootballEngine {
   public rebuildMatch(config: EngineConfig, attractMode = false) {
     this.config = config;
     const isStreet = config.mode === 'street';
+    const is5v5 = config.teamSize === 5;
+    this.teamSize = is5v5 ? 5 : 3;
 
-    this.halfW = isStreet ? 11.2 : 13.4;
-    this.halfH = isStreet ? 6.8 : 8.2;
-    this.goalHalfWidth = isStreet ? 2.15 : 2.55;
-    this.goalHeight = isStreet ? 1.95 : 2.2;
-    this.goalDepth = 1.6;
+    // Sprint 1 expanded pitch dimensions (proportional for 3v3 & 5v5)
+    if (is5v5) {
+      this.halfW = isStreet ? 15.6 : 18.2;
+      this.halfH = isStreet ? 9.8 : 11.4;
+      this.goalHalfWidth = isStreet ? 2.7 : 3.05;
+      this.goalHeight = isStreet ? 2.15 : 2.4;
+      this.goalDepth = 1.75;
+    } else {
+      this.halfW = isStreet ? 12.8 : 15.4;
+      this.halfH = isStreet ? 7.9 : 9.6;
+      this.goalHalfWidth = isStreet ? 2.35 : 2.75;
+      this.goalHeight = isStreet ? 2.05 : 2.3;
+      this.goalDepth = 1.65;
+    }
     this.matchDuration = isStreet ? 60 : 90;
+
+    // Keep shadow frustum & floodlight pools covering the full active pitch
+    if (this.keyLight) {
+      const sc = this.keyLight.shadow.camera;
+      sc.left = -(this.halfW + 10);
+      sc.right = this.halfW + 10;
+      sc.top = this.halfH + 10;
+      sc.bottom = -(this.halfH + 10);
+      sc.far = 96;
+      sc.updateProjectionMatrix();
+    }
+    if (this.floodPoolLeft && this.floodPoolRight) {
+      this.floodPoolLeft.position.set(-(this.halfW + 2), 13.5, -(this.halfH + 2));
+      this.floodPoolRight.position.set(this.halfW + 2, 13.5, -(this.halfH + 2));
+      this.floodPoolLeft.distance = this.halfW * 2.8;
+      this.floodPoolRight.distance = this.halfW * 2.8;
+    }
 
     // Clear old arena
     if (this.arena) {
@@ -433,7 +475,8 @@ export class StreetFootballEngine {
       id: string,
       name: string,
       team: 'home' | 'away',
-      role: 'keeper' | 'defender' | 'striker',
+      role: PlayerRole,
+      laneBias: number,
       isHero: boolean,
       homeX: number,
       homeZ: number,
@@ -462,6 +505,7 @@ export class StreetFootballEngine {
         name,
         team,
         role,
+        laneBias,
         isHero,
         x: homeX,
         z: homeZ,
@@ -483,29 +527,56 @@ export class StreetFootballEngine {
       });
     };
 
-    // Home team (attacks +X)
     const homeMates = config.homeClub.teammates;
-    addPlayer('h-gk', homeMates[0] || 'Keeper', 'home', 'keeper', false, -(this.halfW - 1.35), 0, 1, 0);
-    addPlayer('h-df', homeMates[1] || 'Mate', 'home', 'defender', false, -4.4, -2.5, 8, 1);
-    addPlayer(
-      'h-hero',
-      config.profile.name || 'You',
-      'home',
-      'striker',
-      true,
-      -1.8,
-      1.2,
-      config.profile.jerseyNumber || 10,
-      2,
-    );
-
-    // Away team (attacks -X)
     const awayMates = config.awayClub.teammates;
-    addPlayer('a-gk', awayMates[0] || 'Rival GK', 'away', 'keeper', false, this.halfW - 1.35, 0, 1, 3);
-    addPlayer('a-df', awayMates[1] || 'Rival Def', 'away', 'defender', false, 4.4, 2.4, 4, 4);
-    addPlayer('a-st', awayMates[2] || 'Rival ST', 'away', 'striker', false, 2.2, -1.2, 9, 5);
 
-    this.controlledIdx = 2;
+    if (is5v5) {
+      // 5v5 diamond formation: 1 GK, 1 DF, 2 Wing Midfielders, 1 ST (Hero)
+      addPlayer('h-gk', homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.4), 0, 1, 0);
+      addPlayer('h-df', homeMates[1] || 'Defender', 'home', 'defender', 0, false, -this.halfW * 0.50, 0, 4, 1);
+      addPlayer('h-lm', homeMates[2] || 'Left Wing', 'home', 'midfielder', -1, false, -this.halfW * 0.24, -this.halfH * 0.48, 8, 2);
+      addPlayer('h-rm', homeMates[3] || 'Right Wing', 'home', 'midfielder', 1, false, -this.halfW * 0.24, this.halfH * 0.48, 7, 3);
+      addPlayer(
+        'h-hero',
+        config.profile.name || 'You',
+        'home',
+        'striker',
+        0,
+        true,
+        -this.halfW * 0.11,
+        0.5,
+        config.profile.jerseyNumber || 10,
+        4,
+      );
+
+      addPlayer('a-gk', awayMates[0] || 'Rival GK', 'away', 'keeper', 0, false, this.halfW - 1.4, 0, 1, 5);
+      addPlayer('a-df', awayMates[1] || 'Rival Def', 'away', 'defender', 0, false, this.halfW * 0.50, 0, 5, 6);
+      addPlayer('a-lm', awayMates[2] || 'Rival LW', 'away', 'midfielder', -1, false, this.halfW * 0.24, -this.halfH * 0.48, 6, 7);
+      addPlayer('a-rm', awayMates[3] || 'Rival RW', 'away', 'midfielder', 1, false, this.halfW * 0.24, this.halfH * 0.48, 11, 8);
+      addPlayer('a-st', awayMates[4] || 'Rival ST', 'away', 'striker', 0, false, this.halfW * 0.11, -0.5, 9, 9);
+    } else {
+      // 3v3 formation: 1 GK, 1 DF, 1 ST (Hero)
+      addPlayer('h-gk', homeMates[0] || 'Keeper', 'home', 'keeper', 0, false, -(this.halfW - 1.35), 0, 1, 0);
+      addPlayer('h-df', homeMates[1] || 'Mate', 'home', 'defender', -0.4, false, -this.halfW * 0.36, -this.halfH * 0.30, 8, 1);
+      addPlayer(
+        'h-hero',
+        config.profile.name || 'You',
+        'home',
+        'striker',
+        0,
+        true,
+        -this.halfW * 0.14,
+        this.halfH * 0.14,
+        config.profile.jerseyNumber || 10,
+        2,
+      );
+
+      addPlayer('a-gk', awayMates[0] || 'Rival GK', 'away', 'keeper', 0, false, this.halfW - 1.35, 0, 1, 3);
+      addPlayer('a-df', awayMates[1] || 'Rival Def', 'away', 'defender', 0.4, false, this.halfW * 0.36, this.halfH * 0.30, 4, 4);
+      addPlayer('a-st', awayMates[2] || 'Rival ST', 'away', 'striker', 0, false, this.halfW * 0.14, -this.halfH * 0.14, 9, 5);
+    }
+
+    this.controlledIdx = Math.max(0, this.players.findIndex((p) => p.isHero));
     this.scoreHome = 0;
     this.scoreAway = 0;
     this.timeRemaining = this.matchDuration;
@@ -597,7 +668,7 @@ export class StreetFootballEngine {
       p.x = p.homeX;
       p.z = p.homeZ;
       if (p.role === 'striker') {
-        p.x = p.team === 'home' ? (kickoffTeam === 'home' ? -1.4 : -2.6) : (kickoffTeam === 'away' ? 1.4 : 2.6);
+        p.x = p.team === 'home' ? (kickoffTeam === 'home' ? -1.45 : -2.8) : (kickoffTeam === 'away' ? 1.45 : 2.8);
         p.z = p.team === 'home' ? 0.35 : -0.35;
       }
       p.vx = 0;
@@ -608,7 +679,8 @@ export class StreetFootballEngine {
       p.facing = p.team === 'home' ? Math.PI / 2 : -Math.PI / 2;
       p.rig.root.position.set(p.x, 0, p.z);
     });
-    this.controlledIdx = 2;
+    const heroIdx = this.players.findIndex((p) => p.isHero);
+    this.controlledIdx = heroIdx >= 0 ? heroIdx : Math.min(2, this.players.length - 1);
   }
 
   private handleResize() {
@@ -875,12 +947,12 @@ export class StreetFootballEngine {
     this.ballMesh.position.set(Math.sin(t * 0.5) * 2.2, this.ballRadius + Math.abs(Math.sin(t * 2.1)) * 0.35, Math.cos(t * 0.4) * 1.1);
     this.ballShadow.position.set(this.ballMesh.position.x, 0.025, this.ballMesh.position.z);
 
-    // Sweeping dramatic stadium orbit
-    const radius = 21.5;
+    // Sweeping dramatic stadium orbit scaled to active pitch size
+    const radius = Math.max(22, this.halfW * 1.45);
     this.camera.position.set(
       Math.sin(t * 0.16) * radius,
-      9.2 + Math.sin(t * 0.11) * 1.8,
-      Math.cos(t * 0.16) * radius * 0.72 + 4,
+      9.8 + Math.sin(t * 0.11) * 1.8,
+      Math.cos(t * 0.16) * radius * 0.72 + 4.5,
     );
     this.camera.lookAt(0, 1.0, -1.2);
   }
@@ -920,30 +992,33 @@ export class StreetFootballEngine {
     const { mx, mz, sprint, shootHeld } = this.getMoveVector();
     const hasBall = this.owner === hero;
 
-    // Movement acceleration
+    // Movement acceleration (~12% faster with snappier accel & turning on larger pitch)
     if (hero.stunTimer <= 0 && hero.tackleTimer <= 0) {
-      const baseSpeed = 6.9 * hero.speedMult;
+      const baseSpeed = 7.75 * hero.speedMult;
       const isSprinting = sprint && hero.stamina > 6 && (Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1);
-      const speed = isSprinting ? baseSpeed * 1.38 : baseSpeed;
-      const dribbleSlow = hasBall ? 0.91 : 1.0;
+      const speed = isSprinting ? baseSpeed * 1.40 : baseSpeed;
+      const dribbleSlow = hasBall ? 0.92 : 1.0;
 
       if (Math.abs(mx) > 0.05 || Math.abs(mz) > 0.05) {
         const tx = mx * speed * dribbleSlow;
         const tz = mz * speed * dribbleSlow;
-        hero.vx = THREE.MathUtils.damp(hero.vx, tx, 14, dt);
-        hero.vz = THREE.MathUtils.damp(hero.vz, tz, 14, dt);
+        // Crisper cut-back grip when reversing direction so players don't slide
+        const dotDir = (hero.vx * tx + hero.vz * tz);
+        const accelLambda = dotDir < 0 ? 21 : 17;
+        hero.vx = THREE.MathUtils.damp(hero.vx, tx, accelLambda, dt);
+        hero.vz = THREE.MathUtils.damp(hero.vz, tz, accelLambda, dt);
         const targetFacing = Math.atan2(mx, mz);
-        hero.facing = this.dampAngle(hero.facing, targetFacing, 14, dt);
+        hero.facing = this.dampAngle(hero.facing, targetFacing, 18, dt);
 
         if (isSprinting) {
-          hero.stamina = Math.max(0, hero.stamina - 28 * dt);
+          hero.stamina = Math.max(0, hero.stamina - 24 * dt);
         } else {
-          hero.stamina = Math.min(100, hero.stamina + 16 * dt);
+          hero.stamina = Math.min(100, hero.stamina + 18 * dt);
         }
       } else {
-        hero.vx = THREE.MathUtils.damp(hero.vx, 0, 12, dt);
-        hero.vz = THREE.MathUtils.damp(hero.vz, 0, 12, dt);
-        hero.stamina = Math.min(100, hero.stamina + 24 * dt);
+        hero.vx = THREE.MathUtils.damp(hero.vx, 0, 15, dt);
+        hero.vz = THREE.MathUtils.damp(hero.vz, 0, 15, dt);
+        hero.stamina = Math.min(100, hero.stamina + 26 * dt);
       }
     }
 
@@ -951,11 +1026,11 @@ export class StreetFootballEngine {
     if (this.touchInput.skillPressed && hero.skillCooldown <= 0 && hero.stunTimer <= 0) {
       const dirX = Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1 ? mx : Math.sin(hero.facing);
       const dirZ = Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1 ? mz : Math.cos(hero.facing);
-      hero.vx = dirX * 13.5;
-      hero.vz = dirZ * 13.5;
+      hero.vx = dirX * 14.8;
+      hero.vz = dirZ * 14.8;
       hero.skillTimer = 0.34;
-      hero.skillCooldown = 1.65;
-      hero.stamina = Math.max(0, hero.stamina - 16);
+      hero.skillCooldown = 1.6;
+      hero.stamina = Math.max(0, hero.stamina - 15);
       soundEngine.skill();
       this.spawnParticles(hero.x, 0.3, hero.z, 12, _goldColor, 4.2, 0.45);
       if (hasBall) {
@@ -993,36 +1068,46 @@ export class StreetFootballEngine {
     this.wasShootHeld = shootHeld;
   }
 
-  private performPass(passer: SimPlayer, mx: number, mz: number) {
+  private findPassTarget(passer: SimPlayer, mx: number, mz: number): SimPlayer {
     const mates = this.players.filter((p) => p.team === passer.team && p !== passer && p.role !== 'keeper');
-    let target = mates[0] || this.players.find((p) => p.team === passer.team && p !== passer)!;
-
-    // Pick best teammate in aim direction
-    if (mates.length > 0 && (Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1)) {
-      let bestScore = -999;
-      mates.forEach((m) => {
-        const dx = m.x - passer.x;
-        const dz = m.z - passer.z;
-        const dist = Math.hypot(dx, dz) || 1;
-        const dot = (dx * mx + dz * mz) / dist;
-        if (dot > bestScore) {
-          bestScore = dot;
-          target = m;
-        }
-      });
+    if (mates.length === 0) {
+      return this.players.find((p) => p.team === passer.team && p !== passer) || passer;
     }
+    const aimMag = Math.hypot(mx, mz);
+    const dirX = aimMag > 0.1 ? mx / aimMag : Math.sin(passer.facing);
+    const dirZ = aimMag > 0.1 ? mz / aimMag : Math.cos(passer.facing);
 
+    let target = mates[0];
+    let bestScore = -999;
+    mates.forEach((m) => {
+      const dx = m.x - passer.x;
+      const dz = m.z - passer.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const dot = (dx * dirX + dz * dirZ) / dist;
+      // Blend aim alignment with sensible distance so nearby open mates win close ties
+      const score = dot * 1.4 - Math.max(0, dist - 12) * 0.04;
+      if (score > bestScore) {
+        bestScore = score;
+        target = m;
+      }
+    });
+    return target;
+  }
+
+  private performPass(passer: SimPlayer, mx: number, mz: number) {
+    const target = this.findPassTarget(passer, mx, mz);
     const dx = target.x + target.vx * 0.25 - this.bx;
     const dz = target.z + target.vz * 0.25 - this.bz;
     const dist = Math.hypot(dx, dz) || 1;
-    const speed = Math.min(17.5, Math.max(10.5, dist * 1.55));
+    const maxPassSpeed = this.teamSize === 5 ? 21.0 : 19.5;
+    const speed = Math.min(maxPassSpeed, Math.max(11.5, dist * 1.6));
     this.owner = null;
     this.assistCandidate = passer;
     this.lastTouchPlayer = passer;
     this.kickLockout = 0.22;
     this.bvx = (dx / dist) * speed;
     this.bvz = (dz / dist) * speed;
-    this.bvy = 1.1;
+    this.bvy = Math.min(1.6, 0.95 + dist * 0.03);
     this.bSpinY = 0;
     passer.kickAnim = 0.26;
     soundEngine.pass();
@@ -1050,9 +1135,11 @@ export class StreetFootballEngine {
     const dz = targetZ - this.bz;
     const dist = Math.hypot(dx, dz) || 1;
 
-    // Power curve: rocket at high charge!
-    const power = 14.5 + charge * 15.5;
-    const loft = 2.0 + charge * 4.4;
+    // Power curve scaled proportionally for larger pitch
+    const powerBase = this.teamSize === 5 ? 16.8 : 16.2;
+    const powerRange = this.teamSize === 5 ? 17.2 : 16.5;
+    const power = powerBase + charge * powerRange;
+    const loft = 2.0 + charge * 4.5;
 
     this.owner = null;
     this.lastTouchPlayer = shooter;
@@ -1110,6 +1197,21 @@ export class StreetFootballEngine {
     this.controlledIdx = bestIdx;
   }
 
+  private findClosestOutfieldToBall(team: 'home' | 'away'): SimPlayer | null {
+    let best: SimPlayer | null = null;
+    let dBest = Infinity;
+    this.players.forEach((p) => {
+      if (p.team === team && p.role !== 'keeper' && p.stunTimer <= 0) {
+        const d = Math.hypot(p.x - this.bx, p.z - this.bz);
+        if (d < dBest) {
+          dBest = d;
+          best = p;
+        }
+      }
+    });
+    return best;
+  }
+
   private updateAI(dt: number) {
     const diffMult =
       this.config.difficulty === 'rookie'
@@ -1118,6 +1220,11 @@ export class StreetFootballEngine {
           ? 1.12
           : 0.95;
 
+    // Anti-swarm: designate one active presser per team so 5v5 players keep shape
+    const homePresser = this.findClosestOutfieldToBall('home');
+    const awayPresser = this.findClosestOutfieldToBall('away');
+    const shootRange = this.teamSize === 5 ? 11.8 : 10.5;
+
     this.players.forEach((p, i) => {
       if (p.team === 'home' && i === this.controlledIdx) return;
       if (p.stunTimer > 0 || p.tackleTimer > 0) return;
@@ -1125,16 +1232,17 @@ export class StreetFootballEngine {
       const attackDir = p.team === 'home' ? 1 : -1;
       const oppGoalX = attackDir * this.halfW;
       const ownGoalX = -attackDir * this.halfW;
+      const isPresser = p === (p.team === 'home' ? homePresser : awayPresser);
 
       let targetX = p.homeX;
       let targetZ = p.homeZ;
-      let speed = (p.team === 'away' ? 5.65 * diffMult : 6.1) * p.speedMult;
+      let speed = (p.team === 'away' ? 6.35 * diffMult : 6.85) * p.speedMult;
 
       if (p.role === 'keeper') {
         // Track ball angle smoothly inside the goalmouth!
-        targetX = ownGoalX + attackDir * 1.25;
-        targetZ = THREE.MathUtils.clamp(this.bz * 0.72, -this.goalHalfWidth + 0.45, this.goalHalfWidth - 0.45);
-        speed = p.team === 'away' ? 6.4 * diffMult : 6.7;
+        targetX = ownGoalX + attackDir * 1.3;
+        targetZ = THREE.MathUtils.clamp(this.bz * 0.74, -this.goalHalfWidth + 0.45, this.goalHalfWidth - 0.45);
+        speed = p.team === 'away' ? 7.1 * diffMult : 7.4;
 
         // If keeper holds ball, distribute quickly
         if (this.owner === p) {
@@ -1144,9 +1252,9 @@ export class StreetFootballEngine {
 
         // Reflex dive on fast incoming shots
         const shotIncoming =
-          (p.team === 'away' && this.bvx > 6 && this.bx > this.halfW - 6) ||
-          (p.team === 'home' && this.bvx < -6 && this.bx < -(this.halfW - 6));
-        if (shotIncoming && Math.abs(this.bz - p.z) < 2.1 && Math.abs(this.bx - p.x) < 2.2 && this.by < this.goalHeight) {
+          (p.team === 'away' && this.bvx > 6 && this.bx > this.halfW - 7) ||
+          (p.team === 'home' && this.bvx < -6 && this.bx < -(this.halfW - 7));
+        if (shotIncoming && Math.abs(this.bz - p.z) < 2.25 && Math.abs(this.bx - p.x) < 2.35 && this.by < this.goalHeight) {
           const saveProb = p.team === 'away' ? 0.56 * diffMult : 0.65;
           if (Math.random() < saveProb * dt * 10) {
             this.bvx = -this.bvx * 0.55;
@@ -1161,60 +1269,75 @@ export class StreetFootballEngine {
       } else if (this.owner === p) {
         // AI player dribbling toward opponent goal
         const distToGoal = Math.hypot(oppGoalX - p.x, 0 - p.z);
-        targetX = oppGoalX - attackDir * 2.2;
-        targetZ = THREE.MathUtils.clamp(p.z * 0.4, -2.0, 2.0);
-        speed *= 0.9;
+        targetX = oppGoalX - attackDir * 2.4;
+        targetZ = THREE.MathUtils.clamp(p.z * 0.42, -2.2, 2.2);
+        speed *= 0.91;
 
         // Shoot when in range!
-        if (distToGoal < 9.2 && Math.random() < dt * (p.team === 'away' ? 1.5 * diffMult : 0.9)) {
+        if (distToGoal < shootRange && Math.random() < dt * (p.team === 'away' ? 1.5 * diffMult : 0.9)) {
           this.performShot(p, 0.45 + Math.random() * 0.42, attackDir, Math.random() * 2 - 1);
           return;
         }
         // Pass if pressured
         const nearestOpp = this.findNearestOpponent(p);
-        if (nearestOpp && Math.hypot(nearestOpp.x - p.x, nearestOpp.z - p.z) < 2.1 && Math.random() < dt * 2.4) {
-          this.performPass(p, attackDir, 0);
+        if (nearestOpp && Math.hypot(nearestOpp.x - p.x, nearestOpp.z - p.z) < 2.3 && Math.random() < dt * 2.6) {
+          this.performPass(p, attackDir, p.laneBias * 0.4);
           return;
         }
       } else if (this.owner?.team === p.team) {
-        // Team has ball: support run forward into space!
-        targetX = THREE.MathUtils.clamp(this.bx + attackDir * 3.4, -this.halfW + 3, this.halfW - 2.5);
-        targetZ = this.bz > 0 ? -Math.min(this.halfH - 2, 3.3) : Math.min(this.halfH - 2, 3.3);
+        // Attacking shape: spread wide and create passing triangles!
+        if (p.role === 'striker') {
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 5.2, -this.halfW + 4, this.halfW - 2.6);
+          targetZ = THREE.MathUtils.clamp(-this.bz * 0.35, -3.2, 3.2);
+        } else if (p.role === 'midfielder') {
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 2.8, -this.halfW + 4.5, this.halfW - 3.5);
+          targetZ = p.laneBias * (this.halfH * 0.56);
+        } else {
+          // Defender holds resting anchor slightly behind ball for outlet pass
+          targetX = THREE.MathUtils.clamp((this.bx + ownGoalX) * 0.42, -this.halfW + 3.5, this.halfW - 3.5);
+          targetZ = this.bz * 0.28 + p.laneBias * 2.0;
+        }
       } else {
-        // Defend / chase ball
-        const isStriker = p.role === 'striker';
+        // Defend: only the designated presser chases; teammates hold tactical lanes!
         const distBall = Math.hypot(this.bx - p.x, this.bz - p.z);
-        if (isStriker || distBall < 5.5) {
+        if (isPresser || (p.role === 'striker' && distBall < 4.0)) {
           targetX = this.bx;
           targetZ = this.bz;
-          // Lunge tackle chance for rival
           if (
             this.owner &&
             this.owner.team !== p.team &&
-            distBall < 1.9 &&
+            distBall < 2.0 &&
             this.owner.skillTimer <= 0 &&
             Math.random() < dt * 1.45 * diffMult
           ) {
             this.performTackle(p, this.bx - p.x, this.bz - p.z);
             return;
           }
+        } else if (p.role === 'defender') {
+          // Hold deep central channel between ball and own goal
+          targetX = (this.bx + ownGoalX * 1.35) / 2.35;
+          targetZ = THREE.MathUtils.clamp(this.bz * 0.48, -this.halfH * 0.45, this.halfH * 0.45);
+        } else if (p.role === 'midfielder') {
+          // Tuck inside slightly on own wing to cut passing lanes
+          targetX = THREE.MathUtils.clamp((this.bx + ownGoalX * 0.55) / 1.55, -this.halfW + 4.2, this.halfW - 4.2);
+          targetZ = THREE.MathUtils.clamp(this.bz * 0.32 + p.laneBias * (this.halfH * 0.44), -this.halfH + 1.4, this.halfH - 1.4);
         } else {
-          // Hold defensive lane halfway between ball and own goal
-          targetX = (this.bx + ownGoalX) * 0.48;
-          targetZ = this.bz * 0.65;
+          // Striker stays higher ready for counter-attacks
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 3.8, -this.halfW + 5, this.halfW - 4);
+          targetZ = this.bz * 0.35;
         }
       }
 
       const dx = targetX - p.x;
       const dz = targetZ - p.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.25) {
-        p.vx = THREE.MathUtils.damp(p.vx, (dx / dist) * speed, 10, dt);
-        p.vz = THREE.MathUtils.damp(p.vz, (dz / dist) * speed, 10, dt);
-        p.facing = this.dampAngle(p.facing, Math.atan2(dx, dz), 11, dt);
+      if (dist > 0.28) {
+        p.vx = THREE.MathUtils.damp(p.vx, (dx / dist) * speed, 12, dt);
+        p.vz = THREE.MathUtils.damp(p.vz, (dz / dist) * speed, 12, dt);
+        p.facing = this.dampAngle(p.facing, Math.atan2(dx, dz), 14, dt);
       } else {
-        p.vx = THREE.MathUtils.damp(p.vx, 0, 10, dt);
-        p.vz = THREE.MathUtils.damp(p.vz, 0, 10, dt);
+        p.vx = THREE.MathUtils.damp(p.vx, 0, 12, dt);
+        p.vz = THREE.MathUtils.damp(p.vz, 0, 12, dt);
       }
     });
   }
@@ -1561,6 +1684,7 @@ export class StreetFootballEngine {
 
     this.callbacks.onMatchEnd({
       mode: this.config.mode,
+      teamSize: this.teamSize,
       homeClub: this.config.homeClub,
       awayClub: this.config.awayClub,
       scoreHome: this.scoreHome,
@@ -1659,14 +1783,15 @@ export class StreetFootballEngine {
     (this.ballTrailLine.material as THREE.LineBasicMaterial).opacity = Math.min(0.8, Math.max(0, (ballSpeed - 9) / 14));
     this.ballTrailLine.geometry.attributes.position.needsUpdate = true;
 
-    // Update pass aim line
+    // Update pass aim line to match the actual aimed pass recipient
     const hero = this.players[this.controlledIdx];
     if (this.phase === 'playing' && hero && this.owner === hero) {
-      const mates = this.players.filter((p) => p.team === 'home' && p !== hero && p.role !== 'keeper');
-      if (mates.length > 0) {
+      const { mx, mz } = this.getMoveVector();
+      const target = this.findPassTarget(hero, mx, mz);
+      if (target && target !== hero) {
         const pos = this.passLine.geometry.attributes.position as THREE.BufferAttribute;
         pos.setXYZ(0, hero.x, 0.06, hero.z);
-        pos.setXYZ(1, mates[0].x, 0.06, mates[0].z);
+        pos.setXYZ(1, target.x, 0.06, target.z);
         pos.needsUpdate = true;
         this.passLine.visible = true;
       } else {
@@ -1678,14 +1803,18 @@ export class StreetFootballEngine {
   }
 
   private updateCamera(dt: number) {
-    let targetX = THREE.MathUtils.clamp(this.bx * 0.62, -6.5, 6.5);
-    let targetY = this.config.mode === 'street' ? 11.2 : 12.6;
-    let targetZ = THREE.MathUtils.clamp(this.bz * 0.45 + 15.8, 12.5, 20.5);
+    const is5v5 = this.teamSize === 5;
+    const isStreet = this.config.mode === 'street';
+    const panLimitX = this.halfW * 0.56;
+    let targetX = THREE.MathUtils.clamp(this.bx * 0.62, -panLimitX, panLimitX);
+    let targetY = is5v5 ? (isStreet ? 14.0 : 15.8) : (isStreet ? 12.2 : 14.0);
+    const zBase = is5v5 ? (isStreet ? 18.6 : 20.8) : (isStreet ? 16.4 : 17.8);
+    let targetZ = THREE.MathUtils.clamp(this.bz * 0.45 + zBase, zBase - 3.6, zBase + 5.2);
 
     if (this.phase === 'goal') {
       targetX = this.bx * 0.72;
-      targetY = 8.4;
-      targetZ = this.bz * 0.4 + 11.5;
+      targetY = is5v5 ? 9.6 : 8.8;
+      targetZ = this.bz * 0.4 + (is5v5 ? 13.0 : 12.0);
     }
 
     const sx = (Math.random() - 0.5) * this.shakeIntensity;
@@ -1695,10 +1824,12 @@ export class StreetFootballEngine {
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 4.5, dt) + sy;
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, 4.5, dt);
 
+    const lookLimitX = this.halfW * 0.6;
+    const lookLimitZ = this.halfH * 0.42;
     _v3.set(
-      THREE.MathUtils.clamp(this.bx * 0.55, -7.2, 7.2),
+      THREE.MathUtils.clamp(this.bx * 0.55, -lookLimitX, lookLimitX),
       0.7,
-      THREE.MathUtils.clamp(this.bz * 0.42, -3.5, 3.5),
+      THREE.MathUtils.clamp(this.bz * 0.42, -lookLimitZ, lookLimitZ),
     );
     this.camera.lookAt(_v3);
   }
@@ -1794,6 +1925,7 @@ export class StreetFootballEngine {
       trickStreak: this.trickStreak,
       muted: soundEngine.isMuted(),
       paused: this.paused,
+      teamSize: this.teamSize,
     });
   }
 }

@@ -24,6 +24,7 @@ import {
   PlayerProfile,
   RANK_LADDER,
   ScoutingReport,
+  TeamSize,
   TournamentState,
   getRankForRespect,
 } from './types';
@@ -67,6 +68,7 @@ const INITIAL_HUD: LiveHUDState = {
   trickStreak: 0,
   muted: false,
   paused: false,
+  teamSize: 3,
 };
 
 function formatClock(sec: number): string {
@@ -90,6 +92,13 @@ export default function App() {
   const [inMatchView, setInMatchView] = useState(false);
   const [mode, setMode] = useState<GameMode>('quick');
   const [difficulty, setDifficulty] = useState<Difficulty>('regular');
+  const [teamSize, setTeamSize] = useState<TeamSize>(() => {
+    try {
+      return localStorage.getItem('ecss_team_size') === '5' ? 5 : 3;
+    } catch {
+      return 3;
+    }
+  });
   const [selectedOpponentId, setSelectedOpponentId] = useState<string>(() => {
     const w = loadWorld();
     const p = loadProfile();
@@ -267,6 +276,7 @@ export default function App() {
       {
         mode,
         difficulty,
+        teamSize,
         homeClub,
         awayClub,
         profile,
@@ -345,6 +355,7 @@ export default function App() {
     engineRef.current?.startMatch({
       mode: activeMode,
       difficulty,
+      teamSize,
       homeClub,
       awayClub: opp,
       profile,
@@ -450,7 +461,7 @@ export default function App() {
           {/* Main Hub Body (extra bottom padding on mobile for thumb tab bar) */}
           <main className="flex-1 overflow-y-auto px-5 md:px-10 py-6 md:py-10 pb-24 sm:pb-10">
             {activeTab === 'play' && (
-              <div className="max-w-6xl mx-auto h-full flex flex-col justify-center">
+              <div className="max-w-6xl mx-auto min-h-full flex flex-col justify-center py-2">
                 <div className="max-w-2xl space-y-5">
                   <OfflineBanner />
                   <div className="space-y-3">
@@ -465,7 +476,7 @@ export default function App() {
                       <span className="gold-gradient-text">Play For Your Town.</span>
                     </h1>
                     <p className="text-base text-[#c3c8d4] max-w-xl leading-relaxed">
-                      Fast 3v3 street football under the floodlights with real ball curve physics, wall rebounds, multilingual AI commentary, and Respect that can only be earned on the pitch.
+                      Fast {teamSize}v{teamSize} street football under the floodlights with real ball curve physics, wall rebounds, multilingual AI commentary, and Respect that can only be earned on the pitch.
                     </p>
                   </div>
 
@@ -473,9 +484,9 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
                     {(
                       [
-                        ['quick', 'Quick Match', '3v3 · 90s Floodlit'],
-                        ['street', 'Street Kings', 'Cage Walls · +50% Respect'],
-                        ['tournament', 'Community Cup', 'Semi → Final Bracket'],
+                        ['quick', 'Quick Match', `${teamSize}v${teamSize} · 90s Floodlit`],
+                        ['street', 'Street Kings', `${teamSize}v${teamSize} Cage · +50% Respect`],
+                        ['tournament', 'Community Cup', `${teamSize}v${teamSize} · Semi → Final`],
                       ] as Array<[GameMode, string, string]>
                     ).map(([m, title, sub]) => (
                       <button
@@ -555,22 +566,46 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Difficulty & Commentary quick toggles */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10 text-xs">
-                      <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]">
-                        {(['rookie', 'regular', 'legend'] as Difficulty[]).map((d) => (
-                          <button
-                            key={d}
-                            onClick={() => setDifficulty(d)}
-                            className={`px-3 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                              difficulty === d
-                                ? 'bg-[#f2b72c] text-[#090b0f]'
-                                : 'text-[#a8adba] hover:text-white'
-                            }`}
-                          >
-                            {d}
-                          </button>
-                        ))}
+                    {/* Difficulty, Team Size (3v3 / 5v5) & Commentary quick toggles */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]">
+                          {(['rookie', 'regular', 'legend'] as Difficulty[]).map((d) => (
+                            <button
+                              key={d}
+                              onClick={() => setDifficulty(d)}
+                              className={`px-3 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                                difficulty === d
+                                  ? 'bg-[#f2b72c] text-[#090b0f]'
+                                  : 'text-[#a8adba] hover:text-white'
+                              }`}
+                            >
+                              {d}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]" role="group" aria-label="Team size">
+                          {([3, 5] as TeamSize[]).map((sz) => (
+                            <button
+                              key={sz}
+                              onClick={() => {
+                                setTeamSize(sz);
+                                try {
+                                  localStorage.setItem('ecss_team_size', String(sz));
+                                } catch {
+                                  // ignore storage failure
+                                }
+                              }}
+                              className={`px-2.5 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                                teamSize === sz
+                                  ? 'bg-[#2f80ed] text-white'
+                                  : 'text-[#a8adba] hover:text-white'
+                              }`}
+                            >
+                              {sz}v{sz}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                       <button
                         onClick={() => setCommentaryEnabled((v) => !v)}
@@ -757,7 +792,7 @@ export default function App() {
           {/* Top Scoreboard Bar */}
           <div className="flex items-start justify-between px-4 md:px-6 pt-4">
             <div className="text-xs text-white/70 hidden sm:block bg-[#090b0f]/80 border border-white/10 px-3 py-1.5 rounded-lg">
-              {mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · {world.town}
+              {hud.teamSize}v{hud.teamSize} · {mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · {world.town}
             </div>
 
             {/* Center Broadcast Scoreboard */}

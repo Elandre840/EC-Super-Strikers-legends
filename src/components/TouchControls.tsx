@@ -50,7 +50,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (knobRef.current) {
       knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
     }
-    onMoveChange(dx / maxR, dy / maxR);
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+    const nMag = Math.hypot(nx, ny);
+    if (nMag < 0.06) {
+      onMoveChange(0, 0);
+    } else {
+      const scaled = (nMag - 0.06) / 0.94;
+      onMoveChange((nx / nMag) * scaled, (ny / nMag) * scaled);
+    }
   };
 
   const resetPad = () => {
