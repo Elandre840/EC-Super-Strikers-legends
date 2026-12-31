@@ -193,19 +193,16 @@ export function createPlayerRig(opts: PlayerRigOptions): PlayerRig {
     const thighGeo = track(new THREE.CylinderGeometry(0.095, 0.08, 0.34, 8));
     const thigh = new THREE.Mesh(thighGeo, skinMat);
     thigh.position.y = -0.17;
-    thigh.castShadow = true;
     pivot.add(thigh);
 
     const sockGeo = track(new THREE.CylinderGeometry(0.078, 0.064, 0.3, 8));
     const sock = new THREE.Mesh(sockGeo, sockMat);
     sock.position.y = -0.47;
-    sock.castShadow = true;
     pivot.add(sock);
 
     const bootGeo = track(new THREE.BoxGeometry(0.13, 0.11, 0.27));
     const boot = new THREE.Mesh(bootGeo, bootMat);
     boot.position.set(0, -0.665, 0.055);
-    boot.castShadow = true;
     pivot.add(boot);
 
     return pivot;
@@ -223,13 +220,11 @@ export function createPlayerRig(opts: PlayerRigOptions): PlayerRig {
     const sleeveGeo = track(new THREE.CylinderGeometry(0.085, 0.074, 0.24, 8));
     const sleeve = new THREE.Mesh(sleeveGeo, jerseyMat);
     sleeve.position.y = -0.12;
-    sleeve.castShadow = true;
     pivot.add(sleeve);
 
     const forearmGeo = track(new THREE.CylinderGeometry(0.068, 0.056, 0.28, 8));
     const forearm = new THREE.Mesh(forearmGeo, skinMat);
     forearm.position.y = -0.36;
-    forearm.castShadow = true;
     pivot.add(forearm);
 
     const handGeo = track(new THREE.SphereGeometry(opts.isKeeper ? 0.085 : 0.058, 8, 8));

@@ -754,14 +754,21 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleOpenPlayerCard(activeHeroPlayer.id)}
-                      className="group w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] cursor-pointer"
+                      className="group card-foil-sweep w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
                     >
-                      <div className="grid grid-cols-12 items-stretch">
+                      <div
+                        className="card-stadium-glow pointer-events-none absolute -top-10 -left-10 w-44 h-44 rounded-full"
+                        style={{
+                          background:
+                            'radial-gradient(circle, rgba(242,183,44,0.34) 0%, rgba(242,183,44,0) 72%)',
+                        }}
+                      />
+                      <div className="relative z-[1] grid grid-cols-12 items-stretch">
                         <div className="col-span-5 relative aspect-[3/4] bg-[#090b0f] overflow-hidden">
                           <img
                             src={activeHeroPlayer.portraitUrl}
                             alt={activeHeroPlayer.displayName}
-                            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                            className="w-full h-full object-cover object-top portrait-alive"
                           />
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent to-[#0d1016]/75" />
                         </div>
@@ -811,7 +818,7 @@ export default function App() {
                           teamSize === 5 ? 'grid-cols-5' : 'grid-cols-3'
                         }`}
                       >
-                        {activeSquadPlayers.map((p) => {
+                        {activeSquadPlayers.map((p, idx) => {
                           const isHero = p.id === activeHeroPlayer.id;
                           return (
                             <button
@@ -819,17 +826,23 @@ export default function App() {
                               type="button"
                               onClick={() => handleOpenPlayerCard(p.id)}
                               title={`Open ${p.displayName}'s Striker Card`}
-                              className={`rounded-lg overflow-hidden border text-left transition-transform active:scale-95 cursor-pointer bg-[#090b0f] ${
+                              className={`rounded-lg overflow-hidden border text-left transition-transform duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer bg-[#090b0f] ${
                                 isHero
-                                  ? 'border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]'
+                                  ? 'card-foil-sweep border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]'
                                   : 'border-white/15 hover:border-[#f2b72c]/60'
                               }`}
+                              style={
+                                isHero
+                                  ? ({ '--foil-delay': '1.6s' } as React.CSSProperties)
+                                  : undefined
+                              }
                             >
                               <div className="relative aspect-[3/4] w-full overflow-hidden">
                                 <img
                                   src={p.portraitUrl}
                                   alt={p.displayName}
-                                  className="w-full h-full object-cover object-top"
+                                  className="w-full h-full object-cover object-top portrait-alive-subtle"
+                                  style={{ animationDelay: `${idx * -1.4}s` }}
                                 />
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-transparent to-black/25" />
                                 <span className="absolute top-1 left-1 px-1 rounded bg-black/80 text-[8px] font-bold text-[#ffe08a] leading-tight">
@@ -1226,11 +1239,15 @@ export default function App() {
                   <p className="text-xs font-semibold text-[#f2b72c] tracking-wide">
                     {summary.wonCup
                       ? 'Community Cup Champions'
-                      : summary.won
-                        ? 'Full-Time Victory'
-                        : summary.draw
-                          ? 'Full-Time Draw'
-                          : 'Full-Time'}
+                      : summary.mode === 'tournament' && summary.draw
+                        ? summary.isTournamentFinal
+                          ? 'Cup Final Draw · Replay Required'
+                          : 'Semi-Final Draw · Replay Required'
+                        : summary.won
+                          ? 'Full-Time Victory'
+                          : summary.draw
+                            ? 'Full-Time Draw'
+                            : 'Full-Time'}
                   </p>
                   <div className="flex items-center justify-center gap-6 py-2">
                     <div className="flex flex-col items-center gap-1.5 w-24">
@@ -1321,6 +1338,14 @@ export default function App() {
                     >
                       <Trophy className="w-4 h-4" />
                       Play Cup Final
+                    </button>
+                  ) : summary.mode === 'tournament' && summary.draw ? (
+                    <button
+                      onClick={() => handleKickOff('tournament')}
+                      className="gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      {summary.isTournamentFinal ? 'Replay Cup Final' : 'Replay Semi-Final'}
                     </button>
                   ) : (
                     <button

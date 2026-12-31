@@ -47212,15 +47212,12 @@ function createPlayerRig(opts) {
 		pivot.position.set(side * .13, .72, 0);
 		const thigh = new Mesh(track(new CylinderGeometry(.095, .08, .34, 8)), skinMat);
 		thigh.position.y = -.17;
-		thigh.castShadow = true;
 		pivot.add(thigh);
 		const sock = new Mesh(track(new CylinderGeometry(.078, .064, .3, 8)), sockMat);
 		sock.position.y = -.47;
-		sock.castShadow = true;
 		pivot.add(sock);
 		const boot = new Mesh(track(new BoxGeometry(.13, .11, .27)), bootMat);
 		boot.position.set(0, -.665, .055);
-		boot.castShadow = true;
 		pivot.add(boot);
 		return pivot;
 	};
@@ -47232,11 +47229,9 @@ function createPlayerRig(opts) {
 		pivot.position.set(side * .33, 1.37, 0);
 		const sleeve = new Mesh(track(new CylinderGeometry(.085, .074, .24, 8)), jerseyMat);
 		sleeve.position.y = -.12;
-		sleeve.castShadow = true;
 		pivot.add(sleeve);
 		const forearm = new Mesh(track(new CylinderGeometry(.068, .056, .28, 8)), skinMat);
 		forearm.position.y = -.36;
-		forearm.castShadow = true;
 		pivot.add(forearm);
 		const hand = new Mesh(track(new SphereGeometry(opts.isKeeper ? .085 : .058, 8, 8)), opts.isKeeper ? gloveMat : skinMat);
 		hand.position.y = -.52;
@@ -47507,6 +47502,52 @@ var SoundEngine = class {
 };
 var soundEngine = new SoundEngine();
 // src/game/engine.ts
+function getGraphicsProfileConfig(profile) {
+	if (profile === "low") return {
+		profile: "low",
+		maxDpr: 1,
+		shadowMapEnabled: false,
+		shadowMapSize: 512,
+		shadowMapType: 0,
+		antialias: false,
+		crowdAmbientInterval: .1,
+		crowdExcitedInterval: .05,
+		rainInterval: .05
+	};
+	if (profile === "balanced") return {
+		profile: "balanced",
+		maxDpr: 1.5,
+		shadowMapEnabled: true,
+		shadowMapSize: 1024,
+		shadowMapType: 1,
+		antialias: true,
+		crowdAmbientInterval: 1 / 15,
+		crowdExcitedInterval: 1 / 30,
+		rainInterval: 1 / 30
+	};
+	return {
+		profile: "high",
+		maxDpr: 2,
+		shadowMapEnabled: true,
+		shadowMapSize: 2048,
+		shadowMapType: 2,
+		antialias: true,
+		crowdAmbientInterval: 1 / 15,
+		crowdExcitedInterval: 1 / 30,
+		rainInterval: 0
+	};
+}
+function selectGraphicsProfile(caps) {
+	if (caps.isSoftwareGl) return "low";
+	if (caps.maxTextureSize > 0 && caps.maxTextureSize < 4096) return "low";
+	if (caps.deviceMemory !== void 0 && caps.deviceMemory <= 2) return "low";
+	if (caps.hardwareConcurrency !== void 0 && caps.hardwareConcurrency <= 2) return "low";
+	if (caps.deviceMemory !== void 0 && caps.deviceMemory <= 4) return "balanced";
+	if (caps.hardwareConcurrency !== void 0 && caps.hardwareConcurrency <= 4) return "balanced";
+	if (caps.hasCoarsePointer && caps.maxTextureSize < 16384 && (caps.deviceMemory === void 0 || caps.deviceMemory <= 6)) return "balanced";
+	if (caps.hasCoarsePointer && caps.devicePixelRatio >= 2.5) return "balanced";
+	return "high";
+}
 var _v3 = new Vector3();
 var _dummy = new Object3D();
 var _goldColor = new Color("#f2b72c");
@@ -47526,6 +47567,8 @@ var StreetFootballEngine = class {
 		this.ballRadius = .23;
 		this.arena = null;
 		this.particles = [];
+		this.particleCursor = 0;
+		this.particlesNeedFlush = false;
 		this.maxParticles = 140;
 		this.bx = 0;
 		this.by = .23;
@@ -47538,8 +47581,20 @@ var StreetFootballEngine = class {
 		this.lastTouchPlayer = null;
 		this.assistCandidate = null;
 		this.kickLockout = 0;
+		this.lastKicker = null;
+		this.lastKickerIgnore = 0;
+		this.interceptIgnorePlayer = null;
+		this.interceptIgnoreTimer = 0;
+		this.activePass = null;
+		this.prevBx = 0;
+		this.prevBy = .23;
+		this.prevBz = 0;
+		this.activeShotId = 0;
+		this.nextShotId = 1;
+		this.pendingHomeShot = null;
 		this.players = [];
 		this.controlledIdx = 2;
+		this.autoSwitchHoldTimer = 0;
 		this.phase = "attract";
 		this.scoreHome = 0;
 		this.scoreAway = 0;
@@ -47577,35 +47632,66 @@ var StreetFootballEngine = class {
 		};
 		this.shotCharge = 0;
 		this.wasShootHeld = false;
+		this.gpMoveX = 0;
+		this.gpMoveZ = 0;
+		this.gpSprint = false;
+		this.gpShootHeld = false;
+		this.gpPrevButtons = [];
 		this.prevTime = 0;
 		this.crowdAnimTimer = 0;
+		this.crowdUpdateAccum = 1;
+		this.crowdLastExcited = false;
+		this.rainUpdateAccum = 0;
 		this.lastWoodworkSound = 0;
 		this.container = container;
 		this.config = config;
 		this.callbacks = callbacks;
-		this.isSoftwareGl = (() => {
+		const probe = (() => {
 			try {
 				const gl = document.createElement("canvas").getContext("webgl2");
-				if (!gl) return true;
+				if (!gl) return {
+					isSoftwareGl: true,
+					maxTextureSize: 0
+				};
 				const ext = gl.getExtension("WEBGL_debug_renderer_info");
 				const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
 				const gpu = String(gl.getParameter(param));
+				const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
 				gl.getExtension("WEBGL_lose_context")?.loseContext();
-				return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+				return {
+					isSoftwareGl: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
+					maxTextureSize
+				};
 			} catch {
-				return true;
+				return {
+					isSoftwareGl: true,
+					maxTextureSize: 0
+				};
 			}
 		})();
+		this.isSoftwareGl = probe.isSoftwareGl;
+		const nav = navigator;
+		const hasCoarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+		const rawDpr = window.devicePixelRatio || 1;
+		const profile = selectGraphicsProfile({
+			isSoftwareGl: probe.isSoftwareGl,
+			maxTextureSize: probe.maxTextureSize,
+			deviceMemory: typeof nav.deviceMemory === "number" ? nav.deviceMemory : void 0,
+			hardwareConcurrency: typeof navigator.hardwareConcurrency === "number" ? navigator.hardwareConcurrency : void 0,
+			hasCoarsePointer,
+			devicePixelRatio: rawDpr
+		});
+		this.graphicsConfig = getGraphicsProfileConfig(profile);
 		this.renderer = new WebGLRenderer({
-			antialias: !this.isSoftwareGl,
+			antialias: this.graphicsConfig.antialias,
 			powerPreference: "high-performance"
 		});
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = 4;
 		this.renderer.toneMappingExposure = 1.15;
-		this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-		this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-		this.renderer.shadowMap.type = 2;
+		this.renderer.setPixelRatio(Math.min(rawDpr, this.graphicsConfig.maxDpr));
+		this.renderer.shadowMap.enabled = this.graphicsConfig.shadowMapEnabled;
+		this.renderer.shadowMap.type = this.graphicsConfig.shadowMapType;
 		const w = container.clientWidth || window.innerWidth;
 		const h = container.clientHeight || window.innerHeight;
 		this.renderer.setSize(w, h);
@@ -47626,8 +47712,8 @@ var StreetFootballEngine = class {
 		this.scene.add(hemi);
 		const key = new DirectionalLight("#ffd794", 2.15);
 		key.position.set(16, 26, 18);
-		key.castShadow = !this.isSoftwareGl;
-		key.shadow.mapSize.set(2048, 2048);
+		key.castShadow = this.graphicsConfig.shadowMapEnabled;
+		key.shadow.mapSize.set(this.graphicsConfig.shadowMapSize, this.graphicsConfig.shadowMapSize);
 		key.shadow.camera.near = 4;
 		key.shadow.camera.far = 90;
 		key.shadow.camera.left = -26;
@@ -47721,7 +47807,20 @@ var StreetFootballEngine = class {
 		this.particleMesh = new InstancedMesh(pGeo, pMat, this.maxParticles);
 		this.particleMesh.instanceMatrix.setUsage(DynamicDrawUsage);
 		this.particleMesh.frustumCulled = false;
+		this.particles = [];
 		for (let i = 0; i < this.maxParticles; i++) {
+			this.particles.push({
+				x: 0,
+				y: -30,
+				z: 0,
+				vx: 0,
+				vy: 0,
+				vz: 0,
+				life: 0,
+				maxLife: 1,
+				color: _goldColor.clone(),
+				size: 1
+			});
 			_dummy.position.set(0, -20, 0);
 			_dummy.scale.setScalar(.001);
 			_dummy.updateMatrix();
@@ -47838,9 +47937,24 @@ var StreetFootballEngine = class {
 				skillCooldown: 0,
 				tackleTimer: 0,
 				tackleCooldown: 0,
+				tackleRecoveryTimer: 0,
+				tackleMadeContact: false,
+				prevX: homeX,
+				prevZ: homeZ,
 				stunTimer: 0,
 				kickAnim: 0,
 				walkPhase: Math.random() * Math.PI * 2,
+				firstTouchTimer: 0,
+				firstTouchDuration: 0,
+				touchOffX: 0,
+				touchOffZ: 0,
+				cutBackTimer: 0,
+				diveTimer: 0,
+				diveDuration: 0,
+				diveDir: 0,
+				diveHeight: 0,
+				keeperHoldTimer: 0,
+				lastEvalShotId: -1,
 				rig,
 				speedMult: styleBonus
 			});
@@ -47893,6 +48007,7 @@ var StreetFootballEngine = class {
 		this.playerTricks = 0;
 		this.playerTackles = 0;
 		this.shotsOnTarget = 0;
+		this.pendingHomeShot = null;
 		this.homePossessionTicks = 0;
 		this.totalActiveTicks = 0;
 		this.trickStreak = 0;
@@ -47927,8 +48042,18 @@ var StreetFootballEngine = class {
 		this.resetKickoff("home");
 		this.pushHUD();
 	}
+	clearEdgeInputs() {
+		this.touchInput.passPressed = false;
+		this.touchInput.skillPressed = false;
+		this.touchInput.tacklePressed = false;
+	}
 	togglePause() {
 		this.paused = !this.paused;
+		this.clearEdgeInputs();
+		if (!this.paused) {
+			this.shotCharge = 0;
+			this.wasShootHeld = this.getMoveVector().shootHeld;
+		}
 		this.pushHUD();
 		return this.paused;
 	}
@@ -47938,6 +48063,7 @@ var StreetFootballEngine = class {
 	}
 	triggerTouchAction(action) {
 		soundEngine.unlock();
+		if (this.phase !== "playing" || this.paused) return;
 		if (action === "pass") this.touchInput.passPressed = true;
 		if (action === "skill") this.touchInput.skillPressed = true;
 		if (action === "tackle") this.touchInput.tacklePressed = true;
@@ -47946,6 +48072,10 @@ var StreetFootballEngine = class {
 		this.bx = 0;
 		this.by = this.ballRadius;
 		this.bz = 0;
+		this.prevBx = 0;
+		this.prevBy = this.ballRadius;
+		this.prevBz = 0;
+		this.activeShotId = 0;
 		this.bvx = 0;
 		this.bvy = 0;
 		this.bvz = 0;
@@ -47954,6 +48084,13 @@ var StreetFootballEngine = class {
 		this.lastTouchPlayer = null;
 		this.assistCandidate = null;
 		this.kickLockout = .2;
+		this.lastKicker = null;
+		this.lastKickerIgnore = 0;
+		this.interceptIgnorePlayer = null;
+		this.interceptIgnoreTimer = 0;
+		this.activePass = null;
+		this.pendingHomeShot = null;
+		this.autoSwitchHoldTimer = 0;
 		this.shotCharge = 0;
 		for (let i = 0; i < this.ballTrailPositions.length; i += 3) {
 			this.ballTrailPositions[i] = 0;
@@ -47971,7 +48108,22 @@ var StreetFootballEngine = class {
 			p.vz = 0;
 			p.stunTimer = 0;
 			p.tackleTimer = 0;
+			p.tackleRecoveryTimer = 0;
+			p.tackleMadeContact = false;
+			p.prevX = p.x;
+			p.prevZ = p.z;
 			p.skillTimer = 0;
+			p.firstTouchTimer = 0;
+			p.firstTouchDuration = 0;
+			p.touchOffX = 0;
+			p.touchOffZ = 0;
+			p.cutBackTimer = 0;
+			p.diveTimer = 0;
+			p.diveDuration = 0;
+			p.diveDir = 0;
+			p.diveHeight = 0;
+			p.keeperHoldTimer = 0;
+			p.lastEvalShotId = -1;
 			p.facing = p.team === "home" ? Math.PI / 2 : -Math.PI / 2;
 			p.rig.root.position.set(p.x, 0, p.z);
 		});
@@ -47984,6 +48136,7 @@ var StreetFootballEngine = class {
 		const h = this.container.clientHeight || window.innerHeight;
 		this.camera.aspect = w / Math.max(1, h);
 		this.camera.updateProjectionMatrix();
+		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.graphicsConfig.maxDpr));
 		this.renderer.setSize(w, h);
 	}
 	handleKeyDown(e) {
@@ -47993,8 +48146,10 @@ var StreetFootballEngine = class {
 		if (code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" || code === "Space") e.preventDefault();
 		soundEngine.unlock();
 		if (!this.keys.has(code)) {
-			if (code === "KeyJ" || code === "KeyZ" || code === "KeyE") this.touchInput.passPressed = true;
-			if (code === "KeyL" || code === "KeyC" || code === "KeyQ") this.touchInput.skillPressed = true;
+			if (this.phase === "playing" && !this.paused) {
+				if (code === "KeyJ" || code === "KeyZ" || code === "KeyE") this.touchInput.passPressed = true;
+				if (code === "KeyL" || code === "KeyC" || code === "KeyQ") this.touchInput.skillPressed = true;
+			}
 			if (code === "KeyP" || code === "Escape") {
 				if (this.phase === "playing" || this.phase === "kickoff") this.togglePause();
 			}
@@ -48060,27 +48215,25 @@ var StreetFootballEngine = class {
 	}
 	spawnParticles(x, y, z, count, color, speed = 5.5, life = .7) {
 		for (let i = 0; i < count; i++) {
-			if (this.particles.length >= this.maxParticles) this.particles.shift();
+			const pt = this.particles[this.particleCursor];
+			this.particleCursor = (this.particleCursor + 1) % this.maxParticles;
 			const angle = Math.random() * Math.PI * 2;
 			const spd = (.35 + Math.random() * .85) * speed;
-			this.particles.push({
-				x,
-				y,
-				z,
-				vx: Math.cos(angle) * spd,
-				vy: 1.8 + Math.random() * speed * .7,
-				vz: Math.sin(angle) * spd,
-				life: life * (.7 + Math.random() * .5),
-				maxLife: life,
-				color: color.clone(),
-				size: .7 + Math.random() * 1.1
-			});
+			pt.x = x;
+			pt.y = y;
+			pt.z = z;
+			pt.vx = Math.cos(angle) * spd;
+			pt.vy = 1.8 + Math.random() * speed * .7;
+			pt.vz = Math.sin(angle) * spd;
+			pt.life = life * (.7 + Math.random() * .5);
+			pt.maxLife = life;
+			pt.color.copy(color);
+			pt.size = .7 + Math.random() * 1.1;
 		}
+		this.particlesNeedFlush = true;
 	}
 	update(dt) {
 		this.elapsedTotal += dt;
-		this.updateRain(dt);
-		this.updateParticles(dt);
 		this.netBulgeLeft = MathUtils.damp(this.netBulgeLeft, 0, 5, dt);
 		this.netBulgeRight = MathUtils.damp(this.netBulgeRight, 0, 5, dt);
 		if (this.arena) {
@@ -48089,30 +48242,39 @@ var StreetFootballEngine = class {
 		}
 		this.shakeIntensity = MathUtils.damp(this.shakeIntensity, 0, 8, dt);
 		if (this.phase === "attract") {
+			this.clearEdgeInputs();
+			this.updateRain(dt);
+			this.updateParticles(dt);
 			this.updateAttract(dt);
 			this.updateCrowd(dt, false);
 			return;
 		}
+		this.pollGamepad();
 		if (this.paused) {
-			this.updateCrowd(dt, false);
+			this.clearEdgeInputs();
 			return;
 		}
+		this.updateRain(dt);
+		this.updateParticles(dt);
 		if (this.hitstopTimer > 0) {
 			this.hitstopTimer -= dt;
 			return;
 		}
 		if (this.phase === "kickoff") {
+			this.clearEdgeInputs();
 			this.phaseTimer -= dt;
 			this.updateCrowd(dt, false);
 			this.updateVisuals(dt);
 			this.updateCamera(dt);
 			if (this.phaseTimer <= 0) {
 				this.phase = "playing";
+				this.wasShootHeld = this.getMoveVector().shootHeld;
 				this.pushHUD();
 			}
 			return;
 		}
 		if (this.phase === "goal") {
+			this.clearEdgeInputs();
 			this.phaseTimer -= dt;
 			this.updateBallPhysics(dt);
 			this.players.forEach((p) => {
@@ -48140,6 +48302,7 @@ var StreetFootballEngine = class {
 			return;
 		}
 		if (this.phase === "fulltime") {
+			this.clearEdgeInputs();
 			this.updateCrowd(dt, this.scoreHome > this.scoreAway);
 			this.updateVisuals(dt);
 			this.updateCamera(dt);
@@ -48147,11 +48310,31 @@ var StreetFootballEngine = class {
 		}
 		this.timeRemaining = Math.max(0, this.timeRemaining - dt);
 		this.kickLockout = Math.max(0, this.kickLockout - dt);
+		if (this.lastKickerIgnore > 0) {
+			this.lastKickerIgnore = Math.max(0, this.lastKickerIgnore - dt);
+			if (this.lastKickerIgnore === 0) this.lastKicker = null;
+		}
+		if (this.interceptIgnoreTimer > 0) {
+			this.interceptIgnoreTimer = Math.max(0, this.interceptIgnoreTimer - dt);
+			if (this.interceptIgnoreTimer === 0) this.interceptIgnorePlayer = null;
+		}
+		if (this.activePass) {
+			this.activePass.timeRemaining -= dt;
+			if (this.activePass.timeRemaining <= 0) this.activePass = null;
+		}
+		if (this.pendingHomeShot) {
+			this.pendingHomeShot.timeRemaining -= dt;
+			if (this.pendingHomeShot.timeRemaining <= 0) this.pendingHomeShot = null;
+		}
+		this.autoSwitchHoldTimer = Math.max(0, this.autoSwitchHoldTimer - dt);
 		this.totalActiveTicks++;
 		if (this.owner?.team === "home") this.homePossessionTicks++;
 		this.updateUserInput(dt);
 		this.updateAI(dt);
 		this.updatePlayerMovement(dt);
+		this.prevBx = this.bx;
+		this.prevBy = this.by;
+		this.prevBz = this.bz;
 		this.updateBallPhysics(dt);
 		this.updateBallPossession(dt);
 		this.updateCrowd(dt, false);
@@ -48187,9 +48370,89 @@ var StreetFootballEngine = class {
 		this.camera.position.set(Math.sin(t * .16) * radius, 9.8 + Math.sin(t * .11) * 1.8, Math.cos(t * .16) * radius * .72 + 4.5);
 		this.camera.lookAt(0, 1, -1.2);
 	}
+	pollGamepad() {
+		this.gpMoveX = 0;
+		this.gpMoveZ = 0;
+		this.gpSprint = false;
+		this.gpShootHeld = false;
+		let pad = null;
+		try {
+			const pads = typeof navigator !== "undefined" && typeof navigator.getGamepads === "function" ? navigator.getGamepads() : null;
+			if (pads) for (let i = 0; i < pads.length; i++) {
+				const candidate = pads[i];
+				if (candidate && candidate.connected) {
+					pad = candidate;
+					break;
+				}
+			}
+		} catch {
+			return;
+		}
+		if (!pad) {
+			if (this.gpPrevButtons.length > 0) this.gpPrevButtons.length = 0;
+			return;
+		}
+		const buttons = pad.buttons;
+		const btnLen = buttons.length;
+		let anyPressed = false;
+		for (let i = 0; i < btnLen; i++) {
+			const btn = buttons[i];
+			if (btn && (btn.pressed || btn.value > .35)) {
+				anyPressed = true;
+				break;
+			}
+		}
+		if (anyPressed) soundEngine.unlock();
+		const startBtn = buttons[9];
+		if (Boolean(startBtn && (startBtn.pressed || startBtn.value > .35)) && !this.gpPrevButtons[9] && (this.phase === "playing" || this.phase === "kickoff")) this.togglePause();
+		if (this.phase === "playing" && !this.paused) {
+			let ax = pad.axes[0] ?? 0;
+			let az = pad.axes[1] ?? 0;
+			const aMag = Math.hypot(ax, az);
+			if (aMag > .14) {
+				const scaled = Math.min(1, (aMag - .14) / .86);
+				ax = ax / aMag * scaled;
+				az = az / aMag * scaled;
+			} else {
+				ax = 0;
+				az = 0;
+			}
+			let dx = 0;
+			let dz = 0;
+			const b12 = buttons[12];
+			const b13 = buttons[13];
+			const b14 = buttons[14];
+			const b15 = buttons[15];
+			if (b14 && (b14.pressed || b14.value > .35)) dx -= 1;
+			if (b15 && (b15.pressed || b15.value > .35)) dx += 1;
+			if (b12 && (b12.pressed || b12.value > .35)) dz -= 1;
+			if (b13 && (b13.pressed || b13.value > .35)) dz += 1;
+			this.gpMoveX = dx !== 0 || dz !== 0 ? dx : ax;
+			this.gpMoveZ = dx !== 0 || dz !== 0 ? dz : az;
+			const b7 = buttons[7];
+			this.gpSprint = Boolean(b7 && (b7.pressed || b7.value > .25));
+			const b1 = buttons[1];
+			const b2 = buttons[2];
+			this.gpShootHeld = Boolean(b1 && (b1.pressed || b1.value > .35)) || Boolean(b2 && (b2.pressed || b2.value > .35));
+			const b0 = buttons[0];
+			if (Boolean(b0 && (b0.pressed || b0.value > .35)) && !this.gpPrevButtons[0]) this.touchInput.passPressed = true;
+			const b3 = buttons[3];
+			const b4 = buttons[4];
+			const b5 = buttons[5];
+			const yJust = Boolean(b3 && (b3.pressed || b3.value > .35)) && !this.gpPrevButtons[3];
+			const lbJust = Boolean(b4 && (b4.pressed || b4.value > .35)) && !this.gpPrevButtons[4];
+			const rbJust = Boolean(b5 && (b5.pressed || b5.value > .35)) && !this.gpPrevButtons[5];
+			if (yJust || rbJust || lbJust) this.touchInput.skillPressed = true;
+		}
+		this.gpPrevButtons.length = btnLen;
+		for (let i = 0; i < btnLen; i++) {
+			const btn = buttons[i];
+			this.gpPrevButtons[i] = Boolean(btn && (btn.pressed || btn.value > .35));
+		}
+	}
 	getMoveVector() {
-		let mx = this.touchInput.moveX;
-		let mz = this.touchInput.moveZ;
+		let mx = this.touchInput.moveX + this.gpMoveX;
+		let mz = this.touchInput.moveZ + this.gpMoveZ;
 		if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) mx -= 1;
 		if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) mx += 1;
 		if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) mz -= 1;
@@ -48199,8 +48462,8 @@ var StreetFootballEngine = class {
 			mx /= mag;
 			mz /= mag;
 		}
-		const sprint = this.touchInput.sprint || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-		const shootHeld = this.touchInput.shootHeld || this.keys.has("Space") || this.keys.has("KeyK") || this.keys.has("KeyX");
+		const sprint = this.touchInput.sprint || this.gpSprint || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+		const shootHeld = this.touchInput.shootHeld || this.gpShootHeld || this.keys.has("Space") || this.keys.has("KeyK") || this.keys.has("KeyX");
 		return {
 			mx,
 			mz,
@@ -48216,12 +48479,16 @@ var StreetFootballEngine = class {
 		if (hero.stunTimer <= 0 && hero.tackleTimer <= 0) {
 			const baseSpeed = 7.75 * hero.speedMult;
 			const isSprinting = sprint && hero.stamina > 6 && (Math.abs(mx) > .1 || Math.abs(mz) > .1);
-			const speed = isSprinting ? baseSpeed * 1.4 : baseSpeed;
+			const recoveryMult = hero.tackleRecoveryTimer > 0 ? .78 : 1;
+			const speed = (isSprinting ? baseSpeed * 1.4 : baseSpeed) * recoveryMult;
 			const dribbleSlow = hasBall ? .92 : 1;
 			if (Math.abs(mx) > .05 || Math.abs(mz) > .05) {
 				const tx = mx * speed * dribbleSlow;
 				const tz = mz * speed * dribbleSlow;
-				const accelLambda = hero.vx * tx + hero.vz * tz < 0 ? 21 : 17;
+				const dotDir = hero.vx * tx + hero.vz * tz;
+				const accelBase = dotDir < 0 ? 21 : 17;
+				const accelLambda = hero.tackleRecoveryTimer > 0 ? accelBase * .58 : accelBase;
+				if (hasBall && dotDir < 0 && Math.hypot(hero.vx, hero.vz) > 1.8) hero.cutBackTimer = .12;
 				hero.vx = MathUtils.damp(hero.vx, tx, accelLambda, dt);
 				hero.vz = MathUtils.damp(hero.vz, tz, accelLambda, dt);
 				const targetFacing = Math.atan2(mx, mz);
@@ -48255,8 +48522,10 @@ var StreetFootballEngine = class {
 			else this.switchToClosestHomePlayer();
 		}
 		if (hasBall) {
-			if (shootHeld) this.shotCharge = Math.min(1, this.shotCharge + dt * 1.45);
-			else if (this.wasShootHeld && this.shotCharge > .05) {
+			if (shootHeld) {
+				const seed = !this.wasShootHeld ? Math.max(this.shotCharge, .021) : this.shotCharge;
+				this.shotCharge = Math.min(1, seed + dt * 1.45);
+			} else if (this.wasShootHeld && this.shotCharge >= .02) {
 				this.performShot(hero, this.shotCharge, mx, mz);
 				this.shotCharge = 0;
 			}
@@ -48266,74 +48535,230 @@ var StreetFootballEngine = class {
 		}
 		this.wasShootHeld = shootHeld;
 	}
+	/** Perpendicular distance from point (px, pz) to line segment (ax, az)->(bx, bz) plus clamped parameter t. */
+	pointToSegmentDist(px, pz, ax, az, bx, bz) {
+		const abx = bx - ax;
+		const abz = bz - az;
+		const abLenSq = abx * abx + abz * abz;
+		if (abLenSq < 1e-6) return {
+			dist: Math.hypot(px - ax, pz - az),
+			t: 0
+		};
+		const t = MathUtils.clamp(((px - ax) * abx + (pz - az) * abz) / abLenSq, 0, 1);
+		const cx = ax + abx * t;
+		const cz = az + abz * t;
+		return {
+			dist: Math.hypot(px - cx, pz - cz),
+			t
+		};
+	}
 	findPassTarget(passer, mx, mz) {
-		const mates = this.players.filter((p) => p.team === passer.team && p !== passer && p.role !== "keeper");
-		if (mates.length === 0) return this.players.find((p) => p.team === passer.team && p !== passer) || passer;
 		const aimMag = Math.hypot(mx, mz);
 		const dirX = aimMag > .1 ? mx / aimMag : Math.sin(passer.facing);
 		const dirZ = aimMag > .1 ? mz / aimMag : Math.cos(passer.facing);
-		let target = mates[0];
+		const players = this.players;
+		const pLen = players.length;
+		let target = null;
+		let fallback = null;
 		let bestScore = -999;
-		mates.forEach((m) => {
+		for (let j = 0; j < pLen; j++) {
+			const m = players[j];
+			if (m.team !== passer.team || m === passer) continue;
+			if (m.role === "keeper") {
+				if (!fallback) fallback = m;
+				continue;
+			}
 			const dx = m.x - passer.x;
 			const dz = m.z - passer.z;
 			const dist = Math.hypot(dx, dz) || 1;
-			const score = (dx * dirX + dz * dirZ) / dist * 1.4 - Math.max(0, dist - 12) * .04;
+			const dot = (dx * dirX + dz * dirZ) / dist;
+			const mSpeed = Math.hypot(m.vx, m.vz);
+			const moveBonus = mSpeed > 1.2 ? (m.vx * dirX + m.vz * dirZ) / mSpeed * .12 : 0;
+			let lanePenalty = 0;
+			for (let i = 0; i < pLen; i++) {
+				const opp = players[i];
+				if (opp.team === passer.team || opp.role === "keeper") continue;
+				const { dist: laneDist, t } = this.pointToSegmentDist(opp.x, opp.z, passer.x, passer.z, m.x, m.z);
+				if (t > .12 && t < .9 && laneDist < .95) lanePenalty += .25;
+			}
+			if (lanePenalty > .5) lanePenalty = .5;
+			const score = dot * 1.4 + moveBonus - Math.max(0, dist - 12) * .04 - lanePenalty;
 			if (score > bestScore) {
 				bestScore = score;
 				target = m;
 			}
-		});
-		return target;
+		}
+		return target || fallback || passer;
 	}
 	performPass(passer, mx, mz) {
 		const target = this.findPassTarget(passer, mx, mz);
-		const dx = target.x + target.vx * .25 - this.bx;
-		const dz = target.z + target.vz * .25 - this.bz;
+		const maxPassSpeed = this.teamSize === 5 ? 21.5 : 20;
+		const rawDx = target.x - this.bx;
+		const rawDz = target.z - this.bz;
+		const rawDist = Math.hypot(rawDx, rawDz) || 1;
+		const estimatedFlight = rawDist / MathUtils.clamp(rawDist * 1.55 + 3.2, 8.8, maxPassSpeed);
+		const leadTime = Math.min(.55, estimatedFlight * .65);
+		const aimX = MathUtils.clamp(target.x + target.vx * leadTime, -this.halfW + .85, this.halfW - .85);
+		const aimZ = MathUtils.clamp(target.z + target.vz * leadTime, -this.halfH + .85, this.halfH - .85);
+		const dx = aimX - this.bx;
+		const dz = aimZ - this.bz;
 		const dist = Math.hypot(dx, dz) || 1;
-		const maxPassSpeed = this.teamSize === 5 ? 21 : 19.5;
-		const speed = Math.min(maxPassSpeed, Math.max(11.5, dist * 1.6));
+		const speed = MathUtils.clamp(dist * 1.55 + 3.2, 8.8, maxPassSpeed);
+		const bvy = dist < 10 ? .22 + dist * .025 : Math.min(1.35, .47 + (dist - 10) * .065);
 		this.owner = null;
+		this.pendingHomeShot = null;
+		this.activeShotId = 0;
 		this.assistCandidate = passer;
 		this.lastTouchPlayer = passer;
-		this.kickLockout = .22;
+		this.kickLockout = 0;
+		this.lastKicker = passer;
+		this.lastKickerIgnore = .22;
+		this.interceptIgnorePlayer = null;
+		this.interceptIgnoreTimer = 0;
+		this.activePass = {
+			passer,
+			receiver: target,
+			team: passer.team,
+			timeRemaining: Math.min(1.6, dist / speed + .65),
+			deflected: false
+		};
 		this.bvx = dx / dist * speed;
 		this.bvz = dz / dist * speed;
-		this.bvy = Math.min(1.6, .95 + dist * .03);
+		this.bvy = bvy;
 		this.bSpinY = 0;
 		passer.kickAnim = .26;
+		passer.facing = Math.atan2(dx, dz);
 		soundEngine.pass();
-		if (passer.team === "home" && target.role !== "keeper") this.controlledIdx = this.players.indexOf(target);
+		if (passer.team === "home" && target.role !== "keeper") this.requestAutoSwitch(target, true);
 	}
-	performShot(shooter, charge, mx, mz) {
+	/** Fixed-step preview using the exact ball physics constants to check if an unobstructed shot crosses the goal mouth. */
+	predictShotOnTarget(startX, startY, startZ, vx0, vy0, vz0, spin0, targetGoalX) {
+		const dt = 1 / 60;
+		const turfDrag = this.config.mode === "street" ? .52 : .44;
+		const mouthZ = this.goalHalfWidth - .08;
+		const mouthY = this.goalHeight - .08;
+		const dirSign = targetGoalX >= startX ? 1 : -1;
+		let x = startX;
+		let y = startY;
+		let z = startZ;
+		let vx = vx0;
+		let vy = vy0;
+		let vz = vz0;
+		let spin = spin0;
+		for (let i = 0; i < 150; i++) {
+			if (Math.abs(spin) > .05) {
+				const spd = Math.hypot(vx, vz);
+				if (spd > 2) {
+					vx += -vz / spd * spin * dt * 2.1;
+					vz += vx / spd * spin * dt * 2.1;
+				}
+				spin *= Math.pow(.45, dt);
+			}
+			vy -= 17.5 * dt;
+			const prevX = x;
+			const prevY = y;
+			const prevZ = z;
+			x += vx * dt;
+			y += vy * dt;
+			z += vz * dt;
+			if (y < this.ballRadius) {
+				y = this.ballRadius;
+				vy = vy < -1.8 ? -vy * .56 : 0;
+				vx *= Math.pow(turfDrag, dt);
+				vz *= Math.pow(turfDrag, dt);
+			} else {
+				vx *= Math.pow(.84, dt);
+				vz *= Math.pow(.84, dt);
+			}
+			if (dirSign > 0 && x >= targetGoalX || dirSign < 0 && x <= targetGoalX) {
+				const frac = Math.abs(x - prevX) > 1e-6 ? (targetGoalX - prevX) / (x - prevX) : 1;
+				const crossY = MathUtils.lerp(prevY, y, MathUtils.clamp(frac, 0, 1));
+				const crossZ = MathUtils.lerp(prevZ, z, MathUtils.clamp(frac, 0, 1));
+				return Math.abs(crossZ) < mouthZ && crossY < mouthY;
+			}
+			if (Math.hypot(vx, vz) < 1.2) return false;
+		}
+		return false;
+	}
+	recordPendingShotOnTarget(requirePredicted) {
+		const shot = this.pendingHomeShot;
+		if (!shot || shot.counted) return;
+		if (requirePredicted && !shot.predictedOnTarget) return;
+		shot.counted = true;
+		this.shotsOnTarget++;
+	}
+	performShot(shooter, charge, _mx, mz) {
+		const c = MathUtils.clamp(charge, .02, 1);
 		const goalX = shooter.team === "home" ? this.halfW : -this.halfW;
 		let targetZ = 0;
-		if (Math.abs(mz) > .18) targetZ = Math.sign(mz) * (this.goalHalfWidth * .72);
-		else {
+		const aimDeadzone = .12;
+		if (Math.abs(mz) > aimDeadzone) {
+			const clampedMz = MathUtils.clamp(mz, -1, 1);
+			targetZ = Math.sign(clampedMz) * ((Math.abs(clampedMz) - aimDeadzone) / .88) * (this.goalHalfWidth * .8);
+		} else {
 			const oppKeeper = this.players.find((p) => p.team !== shooter.team && p.role === "keeper");
-			if (oppKeeper) targetZ = oppKeeper.z > 0 ? -(this.goalHalfWidth * .62) : this.goalHalfWidth * .62;
+			if (oppKeeper) targetZ = oppKeeper.z > 0 ? -(this.goalHalfWidth * .58) : this.goalHalfWidth * .58;
 		}
 		const dx = goalX - this.bx;
 		const dz = targetZ - this.bz;
 		const dist = Math.hypot(dx, dz) || 1;
-		const power = (this.teamSize === 5 ? 16.8 : 16.2) + charge * (this.teamSize === 5 ? 17.2 : 16.5);
-		const loft = 2 + charge * 4.5;
+		const baseDirX = dx / dist;
+		const baseDirZ = dz / dist;
+		const power = (this.teamSize === 5 ? 16.8 : 16.2) + c * (this.teamSize === 5 ? 17.2 : 16.5);
+		const closeT = MathUtils.clamp((dist - 5) / 3, 0, 1);
+		const closeScale = MathUtils.lerp(.72, 1, closeT * closeT * (3 - 2 * closeT));
+		const baseLoft = (1.4 + c * 6.4) * (this.goalHeight / 2.3) * closeScale;
+		const fx = Math.sin(shooter.facing);
+		const fz = Math.cos(shooter.facing);
+		const facingDot = fx * baseDirX + fz * baseDirZ;
+		const facingPenalty = Math.max(0, 1 - facingDot) * .024;
+		const pSpeed = Math.hypot(shooter.vx, shooter.vz);
+		const latSpeed = Math.abs(-baseDirZ * shooter.vx + baseDirX * shooter.vz);
+		const latPenalty = MathUtils.clamp((latSpeed - 2) / 8.5, 0, 1) * .026;
+		const sprintPenalty = pSpeed > 8.5 ? .008 : 0;
+		const turnPenalty = shooter.cutBackTimer > 0 ? .022 : 0;
+		const anglePenalty = Math.max(0, Math.abs(baseDirZ) - .35) * .02;
+		const chargePenalty = c * .01;
+		const spreadRad = Math.min(.084, .008 + facingPenalty + latPenalty + sprintPenalty + turnPenalty + anglePenalty + chargePenalty);
+		const aimOffset = (Math.random() - .5) * 2 * spreadRad;
+		const cosA = Math.cos(aimOffset);
+		const sinA = Math.sin(aimOffset);
+		const dirX = baseDirX * cosA - baseDirZ * sinA;
+		const dirZ = baseDirX * sinA + baseDirZ * cosA;
+		const loftJitter = (Math.random() - .5) * 2 * (.06 + spreadRad / .084 * .32);
+		const loft = Math.max(.75, baseLoft + loftJitter);
+		let spinMag;
+		if (c < .3) spinMag = MathUtils.lerp(.35, .7, (c - .02) / .28);
+		else if (c < .68) spinMag = MathUtils.lerp(.75, 1.45, (c - .3) / .38);
+		else spinMag = MathUtils.lerp(1.45, 2.25, (c - .68) / .32);
+		const cornerSign = Math.abs(targetZ) > .15 ? targetZ > 0 ? -1 : 1 : shooter.z >= 0 ? 1 : -1;
+		const stickBias = Math.abs(mz) > aimDeadzone ? MathUtils.clamp(-mz * .2, -.2, .2) : 0;
+		const spinY = (cornerSign * spinMag + stickBias) * (shooter.team === "home" ? 1 : -1);
 		this.owner = null;
+		this.activePass = null;
+		this.activeShotId = this.nextShotId++;
+		this.lastKicker = null;
+		this.lastKickerIgnore = 0;
 		this.lastTouchPlayer = shooter;
 		this.kickLockout = .26;
-		this.bvx = dx / dist * power;
-		this.bvz = dz / dist * power;
+		this.bvx = dirX * power;
+		this.bvz = dirZ * power;
 		this.bvy = loft;
-		this.bSpinY = (mx * .1 + (targetZ > 0 ? -1 : 1) * charge * 4.2) * (shooter.team === "home" ? 1 : -1);
+		this.bSpinY = spinY;
 		shooter.kickAnim = .34;
-		shooter.facing = Math.atan2(dx, dz);
-		if (shooter.team === "home") this.shotsOnTarget++;
-		soundEngine.kick(.5 + charge * .5);
-		this.spawnParticles(this.bx, this.by, this.bz, 10, charge > .65 ? _sparkRed : _goldColor, 4.8, .35);
-		if (charge > .65) this.shakeIntensity = Math.max(this.shakeIntensity, .28);
+		shooter.facing = Math.atan2(dirX, dirZ);
+		if (shooter.team === "home") this.pendingHomeShot = {
+			counted: false,
+			predictedOnTarget: this.predictShotOnTarget(this.bx, this.by, this.bz, this.bvx, this.bvy, this.bvz, this.bSpinY, this.halfW),
+			timeRemaining: 2.6
+		};
+		else this.pendingHomeShot = null;
+		soundEngine.kick(.5 + c * .5);
+		this.spawnParticles(this.bx, this.by, this.bz, 10, c > .65 ? _sparkRed : _goldColor, 4.8, .35);
+		if (c > .65) this.shakeIntensity = Math.max(this.shakeIntensity, .28);
 	}
 	performTackle(player, mx, mz) {
-		if (player.tackleCooldown > 0 || player.stunTimer > 0) return;
+		if (player.tackleCooldown > 0 || player.tackleRecoveryTimer > 0 || player.stunTimer > 0) return;
 		let dx = mx;
 		let dz = mz;
 		if (Math.hypot(dx, dz) < .1) {
@@ -48345,10 +48770,29 @@ var StreetFootballEngine = class {
 		player.vz = dz / len * 13.8;
 		player.facing = Math.atan2(dx, dz);
 		player.tackleTimer = .32;
-		player.tackleCooldown = 1.05;
+		player.tackleCooldown = 1.15;
+		player.tackleMadeContact = false;
 		player.stamina = Math.max(0, player.stamina - 14);
 		soundEngine.tackle();
 		this.spawnParticles(player.x, .15, player.z, 8, _turfColor, 3.6, .42);
+	}
+	/** Stabilises automatic switching with a 0.22s hold window and 2.2m distance advantage threshold. */
+	requestAutoSwitch(target, bypassHysteresis = false) {
+		if (!target || target.team !== "home" || target.role === "keeper") return;
+		const targetIdx = this.players.indexOf(target);
+		if (targetIdx < 0) return;
+		if (targetIdx === this.controlledIdx) {
+			if (bypassHysteresis) this.autoSwitchHoldTimer = .22;
+			return;
+		}
+		if (!bypassHysteresis && this.autoSwitchHoldTimer > 0) {
+			const current = this.players[this.controlledIdx];
+			if (current && current.team === "home" && current.role !== "keeper" && current.stunTimer <= 0) {
+				if (Math.hypot(current.x - this.bx, current.z - this.bz) - Math.hypot(target.x - this.bx, target.z - this.bz) < 2.2) return;
+			}
+		}
+		this.controlledIdx = targetIdx;
+		this.autoSwitchHoldTimer = .22;
 	}
 	switchToClosestHomePlayer() {
 		let bestIdx = this.controlledIdx;
@@ -48363,6 +48807,7 @@ var StreetFootballEngine = class {
 			}
 		});
 		this.controlledIdx = bestIdx;
+		this.autoSwitchHoldTimer = .22;
 	}
 	findClosestOutfieldToBall(team) {
 		let best = null;
@@ -48379,7 +48824,8 @@ var StreetFootballEngine = class {
 		return best;
 	}
 	updateAI(dt) {
-		const diffMult = this.config.difficulty === "rookie" ? .78 : this.config.difficulty === "legend" ? 1.12 : .95;
+		const diffMult = this.config.difficulty === "rookie" ? .84 : this.config.difficulty === "legend" ? 1.14 : .98;
+		const tackleDiffMult = Math.min(diffMult, 1.12);
 		const homePresser = this.findClosestOutfieldToBall("home");
 		const awayPresser = this.findClosestOutfieldToBall("away");
 		const shootRange = this.teamSize === 5 ? 11.8 : 10.5;
@@ -48392,26 +48838,30 @@ var StreetFootballEngine = class {
 			const isPresser = p === (p.team === "home" ? homePresser : awayPresser);
 			let targetX = p.homeX;
 			let targetZ = p.homeZ;
-			let speed = (p.team === "away" ? 6.35 * diffMult : 6.85) * p.speedMult;
+			let speed = (p.team === "away" ? 6.85 * diffMult : 6.85) * p.speedMult;
 			if (p.role === "keeper") {
-				targetX = ownGoalX + attackDir * 1.3;
-				targetZ = MathUtils.clamp(this.bz * .74, -this.goalHalfWidth + .45, this.goalHalfWidth - .45);
-				speed = p.team === "away" ? 7.1 * diffMult : 7.4;
+				const ballDistGoal = Math.hypot(this.bx - ownGoalX, this.bz);
+				const depthOffset = this.owner?.team !== p.team && (this.bx - ownGoalX) * attackDir > 0 && ballDistGoal < 11 && Math.abs(this.bz) < 4.5 ? MathUtils.lerp(2.45, 1.25, MathUtils.clamp((ballDistGoal - 4) / 7, 0, 1)) : 1.2;
+				const angleFactor = MathUtils.clamp(.72 + (1 - Math.min(1, ballDistGoal / 18)) * .14, .72, .86);
+				const maxGkZ = this.goalHalfWidth - .42;
 				if (this.owner === p) {
-					this.performPass(p, attackDir, 0);
-					return;
-				}
-				if ((p.team === "away" && this.bvx > 6 && this.bx > this.halfW - 7 || p.team === "home" && this.bvx < -6 && this.bx < -(this.halfW - 7)) && Math.abs(this.bz - p.z) < 2.25 && Math.abs(this.bx - p.x) < 2.35 && this.by < this.goalHeight) {
-					const saveProb = p.team === "away" ? .56 * diffMult : .65;
-					if (Math.random() < saveProb * dt * 10) {
-						this.bvx = -this.bvx * .55;
-						this.bvz += (p.z - this.bz) * 3.5;
-						this.bvy = 2.1;
-						this.kickLockout = .25;
-						soundEngine.save();
-						this.spawnParticles(this.bx, this.by, this.bz, 10, _whiteColor, 4.5, .4);
-						this.fireCommentary("save", p.name, "Acrobatic fingertip stop");
+					targetX = ownGoalX + attackDir * 1.45;
+					targetZ = MathUtils.clamp(p.z, -maxGkZ, maxGkZ);
+					p.facing = Math.atan2(attackDir, 0);
+					if (p.keeperHoldTimer <= 0) {
+						this.performPass(p, attackDir, 0);
+						return;
 					}
+					speed = 3.2;
+				} else if (p.diveTimer > 0) {
+					p.vx = MathUtils.damp(p.vx, 0, 3.6, dt);
+					p.vz = MathUtils.damp(p.vz, 0, 3.6, dt);
+					p.facing = this.dampAngle(p.facing, Math.atan2(attackDir, 0), 10, dt);
+					return;
+				} else {
+					targetX = ownGoalX + attackDir * depthOffset;
+					targetZ = MathUtils.clamp(this.bz * angleFactor, -maxGkZ, maxGkZ);
+					speed = p.team === "away" ? Math.min(7.2 * diffMult, 8.06) : 7.5;
 				}
 			} else if (this.owner === p) {
 				const distToGoal = Math.hypot(oppGoalX - p.x, 0 - p.z);
@@ -48438,14 +48888,44 @@ var StreetFootballEngine = class {
 					targetX = MathUtils.clamp((this.bx + ownGoalX) * .42, -this.halfW + 3.5, this.halfW - 3.5);
 					targetZ = this.bz * .28 + p.laneBias * 2;
 				}
+				const carrier = this.owner;
+				if (carrier) for (let j = 0; j < this.players.length; j++) {
+					const opp = this.players[j];
+					if (opp.team === p.team || opp.role === "keeper") continue;
+					const { dist: laneDist, t } = this.pointToSegmentDist(opp.x, opp.z, carrier.x, carrier.z, targetX, targetZ);
+					if (t > .15 && t < .88 && laneDist < 1.15) {
+						const shiftSign = targetZ >= opp.z ? 1 : -1;
+						targetZ = MathUtils.clamp(targetZ + shiftSign * 1.4, -this.halfH + 1.25, this.halfH - 1.25);
+						break;
+					}
+				}
 			} else {
 				const distBall = Math.hypot(this.bx - p.x, this.bz - p.z);
+				if (p.tackleRecoveryTimer > 0) speed *= .76;
 				if (isPresser || p.role === "striker" && distBall < 4) {
-					targetX = this.bx;
-					targetZ = this.bz;
-					if (this.owner && this.owner.team !== p.team && distBall < 2 && this.owner.skillTimer <= 0 && Math.random() < dt * 1.45 * diffMult) {
-						this.performTackle(p, this.bx - p.x, this.bz - p.z);
-						return;
+					if (this.owner && this.owner.team !== p.team && !(this.owner.role === "keeper" && this.owner.keeperHoldTimer > 0)) {
+						const carrier = this.owner;
+						const gx = ownGoalX - carrier.x;
+						const gz = -carrier.z;
+						const gLen = Math.hypot(gx, gz) || 1;
+						targetX = (this.bx + carrier.x) * .5 + gx / gLen * .55;
+						targetZ = (this.bz + carrier.z) * .5 + gz / gLen * .55;
+						const tackleRange = Math.hypot(carrier.vx, carrier.vz) > 8.8 ? 2.15 : 1.85;
+						const toPX = p.x - carrier.x;
+						const toPZ = p.z - carrier.z;
+						const toPLen = Math.hypot(toPX, toPZ) || 1;
+						const frontAlign = (toPX * Math.sin(carrier.facing) + toPZ * Math.cos(carrier.facing)) / toPLen;
+						if (p.tackleCooldown <= 0 && p.tackleRecoveryTimer <= 0 && distBall < tackleRange && carrier.skillTimer <= .12 && frontAlign >= -.15 && Math.random() < dt * 1.35 * tackleDiffMult) {
+							this.performTackle(p, this.bx - p.x, this.bz - p.z);
+							return;
+						}
+					} else {
+						targetX = this.bx;
+						targetZ = this.bz;
+						if (!this.owner && this.by <= .75 && p.tackleCooldown <= 0 && p.tackleRecoveryTimer <= 0 && distBall < 1.9 && Math.hypot(this.bvx, this.bvz) > 3.5 && Math.random() < dt * .85 * tackleDiffMult) {
+							this.performTackle(p, this.bx - p.x, this.bz - p.z);
+							return;
+						}
 					}
 				} else if (p.role === "defender") {
 					targetX = (this.bx + ownGoalX * 1.35) / 2.35;
@@ -48461,13 +48941,17 @@ var StreetFootballEngine = class {
 			const dx = targetX - p.x;
 			const dz = targetZ - p.z;
 			const dist = Math.hypot(dx, dz);
+			const steerLambda = p.tackleRecoveryTimer > 0 ? 7 : 12;
 			if (dist > .28) {
-				p.vx = MathUtils.damp(p.vx, dx / dist * speed, 12, dt);
-				p.vz = MathUtils.damp(p.vz, dz / dist * speed, 12, dt);
+				const tvx = dx / dist * speed;
+				const tvz = dz / dist * speed;
+				if (this.owner === p && p.vx * tvx + p.vz * tvz < 0 && Math.hypot(p.vx, p.vz) > 1.8) p.cutBackTimer = .12;
+				p.vx = MathUtils.damp(p.vx, tvx, steerLambda, dt);
+				p.vz = MathUtils.damp(p.vz, tvz, steerLambda, dt);
 				p.facing = this.dampAngle(p.facing, Math.atan2(dx, dz), 14, dt);
 			} else {
-				p.vx = MathUtils.damp(p.vx, 0, 12, dt);
-				p.vz = MathUtils.damp(p.vz, 0, 12, dt);
+				p.vx = MathUtils.damp(p.vx, 0, steerLambda, dt);
+				p.vz = MathUtils.damp(p.vz, 0, steerLambda, dt);
 			}
 		});
 	}
@@ -48487,12 +48971,21 @@ var StreetFootballEngine = class {
 	}
 	updatePlayerMovement(dt) {
 		this.players.forEach((p) => {
+			p.prevX = p.x;
+			p.prevZ = p.z;
 			p.skillTimer = Math.max(0, p.skillTimer - dt);
 			p.skillCooldown = Math.max(0, p.skillCooldown - dt);
+			const wasTackling = p.tackleTimer > 0;
 			p.tackleTimer = Math.max(0, p.tackleTimer - dt);
+			if (wasTackling && p.tackleTimer === 0 && !p.tackleMadeContact) p.tackleRecoveryTimer = .18;
 			p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+			p.tackleRecoveryTimer = Math.max(0, p.tackleRecoveryTimer - dt);
 			p.stunTimer = Math.max(0, p.stunTimer - dt);
 			p.kickAnim = Math.max(0, p.kickAnim - dt);
+			p.firstTouchTimer = Math.max(0, p.firstTouchTimer - dt);
+			p.cutBackTimer = Math.max(0, p.cutBackTimer - dt);
+			p.diveTimer = Math.max(0, p.diveTimer - dt);
+			p.keeperHoldTimer = Math.max(0, p.keeperHoldTimer - dt);
 			if (p.tackleTimer > 0) {
 				p.vx = MathUtils.damp(p.vx, 0, 5.5, dt);
 				p.vz = MathUtils.damp(p.vz, 0, 5.5, dt);
@@ -48510,49 +49003,307 @@ var StreetFootballEngine = class {
 					p.z += dz / d * push;
 				}
 			});
-			p.x = MathUtils.clamp(p.x, -this.halfW + .45, this.halfW - .45);
-			p.z = MathUtils.clamp(p.z, -this.halfH + .45, this.halfH - .45);
-		});
-	}
-	updateBallPossession(dt) {
-		this.players.forEach((tackler) => {
-			if (tackler.tackleTimer <= 0) return;
-			if (this.owner && this.owner.team !== tackler.team && this.owner.skillTimer <= 0) {
-				if (Math.hypot(tackler.x - this.owner.x, tackler.z - this.owner.z) < 1.32) {
-					const victim = this.owner;
-					victim.stunTimer = .55;
-					this.owner = tackler;
-					this.lastTouchPlayer = tackler;
-					this.kickLockout = .35;
-					this.hitstopTimer = .035;
-					this.shakeIntensity = Math.max(this.shakeIntensity, .22);
-					this.spawnParticles(this.bx, .25, this.bz, 14, _goldColor, 5.2, .5);
-					if (tackler.team === "home") {
-						this.playerTackles++;
-						this.controlledIdx = this.players.indexOf(tackler);
-					} else this.trickStreak = 0;
-				}
+			if (p.role === "keeper") {
+				const attackDir = p.team === "home" ? 1 : -1;
+				const ownGoalX = -attackDir * this.halfW;
+				const minX = attackDir > 0 ? ownGoalX + .55 : ownGoalX - 2.95;
+				const maxX = attackDir > 0 ? ownGoalX + 2.95 : ownGoalX - .55;
+				p.x = MathUtils.clamp(p.x, minX, maxX);
+				p.z = MathUtils.clamp(p.z, -(this.goalHalfWidth - .38), this.goalHalfWidth - .38);
+			} else {
+				p.x = MathUtils.clamp(p.x, -this.halfW + .45, this.halfW - .45);
+				p.z = MathUtils.clamp(p.z, -this.halfH + .45, this.halfH - .45);
 			}
 		});
+	}
+	/**
+	* Lightweight first-touch reception handler shared by loose pickups and clean interceptions.
+	* Returns true if the player takes possession, or false if a >23 m/s rocket deflects away.
+	*/
+	applyFirstTouch(player) {
+		const inSpeed = Math.hypot(this.bvx, this.bvz);
+		if (inSpeed > 23 && player.role !== "keeper") {
+			const nX = this.bvx / inSpeed;
+			const nZ = this.bvz / inSpeed;
+			const deflectSpeed = inSpeed * .42;
+			const scatter = (Math.random() - .5) * .65;
+			const cosS = Math.cos(scatter);
+			const sinS = Math.sin(scatter);
+			this.bvx = (-nX * cosS + nZ * sinS) * deflectSpeed;
+			this.bvz = (-nX * sinS - nZ * cosS) * deflectSpeed;
+			this.bvy = Math.max(this.bvy, 1.5);
+			this.lastTouchPlayer = player;
+			this.interceptIgnorePlayer = player;
+			this.interceptIgnoreTimer = .24;
+			this.activePass = null;
+			if (this.pendingHomeShot && !this.pendingHomeShot.counted && this.bvx > 1.5) this.pendingHomeShot.predictedOnTarget = this.predictShotOnTarget(this.bx, this.by, this.bz, this.bvx, this.bvy, this.bvz, this.bSpinY, this.halfW);
+			soundEngine.pass();
+			this.spawnParticles(this.bx, Math.max(.25, this.by), this.bz, 9, _whiteColor, 4, .34);
+			return false;
+		}
+		if (inSpeed <= 4.2 || player.role === "keeper") {
+			player.firstTouchTimer = 0;
+			player.firstTouchDuration = 0;
+			player.touchOffX = 0;
+			player.touchOffZ = 0;
+			return true;
+		}
+		const fx = Math.sin(player.facing);
+		const fz = Math.cos(player.facing);
+		const align = (this.bvx * fx + this.bvz * fz) / inSpeed;
+		const pSpeed = Math.hypot(player.vx, player.vz);
+		const isDifficult = this.by > .65 || inSpeed > 15.5 || align < -.25;
+		const cushionDist = isDifficult ? MathUtils.clamp(.68 + Math.max(0, inSpeed - 12) * .022 + (this.by > .65 ? .08 : 0), .68, .95) : MathUtils.clamp(.38 + (inSpeed - 4.2) * .012, .38, .52);
+		const duration = MathUtils.clamp(.12 + (inSpeed - 4.2) * .008, .12, .28);
+		const moveDirX = pSpeed > 1.2 ? player.vx / pSpeed : fx;
+		const moveDirZ = pSpeed > 1.2 ? player.vz / pSpeed : fz;
+		const ballDirX = this.bvx / inSpeed;
+		const ballDirZ = this.bvz / inSpeed;
+		let dirX = moveDirX;
+		let dirZ = moveDirZ;
+		if (isDifficult) {
+			dirX = ballDirX * .55 + moveDirX * .45;
+			dirZ = ballDirZ * .55 + moveDirZ * .45;
+			const dLen = Math.hypot(dirX, dirZ) || 1;
+			dirX /= dLen;
+			dirZ /= dLen;
+		}
+		player.touchOffX = dirX * cushionDist;
+		player.touchOffZ = dirZ * cushionDist;
+		player.firstTouchTimer = duration;
+		player.firstTouchDuration = duration;
+		if (inSpeed > 11) this.spawnParticles(this.bx, Math.max(.15, this.by * .5), this.bz, 4, _turfColor, 2.2, .25);
+		return true;
+	}
+	updateBallPossession(dt) {
+		for (let i = 0; i < this.players.length; i++) {
+			const tackler = this.players[i];
+			if (tackler.tackleTimer <= 0 || tackler.tackleMadeContact || tackler.role === "keeper") continue;
+			const { dist: ballDist } = this.pointToSegmentDist(this.bx, this.bz, tackler.prevX, tackler.prevZ, tackler.x, tackler.z);
+			if (this.owner) {
+				const victim = this.owner;
+				if (victim.team === tackler.team) continue;
+				if (victim.role === "keeper" && victim.keeperHoldTimer > 0) continue;
+				if (this.by > 1.05) continue;
+				const bodyDist = Math.hypot(tackler.x - victim.x, tackler.z - victim.z);
+				const toTx = (tackler.x - victim.x) / (bodyDist || 1);
+				const toTz = (tackler.z - victim.z) / (bodyDist || 1);
+				const frontAlign = toTx * Math.sin(victim.facing) + toTz * Math.cos(victim.facing);
+				if (victim.skillTimer > .1 && !(ballDist <= .62 && frontAlign > .35)) continue;
+				const fromBehind = frontAlign < -.2;
+				const maxBallReach = fromBehind ? .84 : 1.18;
+				const maxBodyDist = fromBehind ? .96 : 1.05;
+				const bodyOk = bodyDist <= (Math.hypot(victim.vx, victim.vz) > 8.8 && !fromBehind ? 1.24 : maxBodyDist);
+				if (ballDist <= maxBallReach && bodyOk) {
+					tackler.tackleMadeContact = true;
+					if (ballDist <= .72 && !fromBehind && victim.skillTimer <= .1) {
+						victim.stunTimer = .5;
+						victim.firstTouchTimer = 0;
+						victim.touchOffX = 0;
+						victim.touchOffZ = 0;
+						tackler.firstTouchTimer = 0;
+						tackler.touchOffX = 0;
+						tackler.touchOffZ = 0;
+						this.owner = tackler;
+						this.activePass = null;
+						this.pendingHomeShot = null;
+						this.activeShotId = 0;
+						this.assistCandidate = null;
+						this.lastTouchPlayer = tackler;
+						this.kickLockout = .3;
+						this.hitstopTimer = .035;
+						this.shakeIntensity = Math.max(this.shakeIntensity, .22);
+						this.spawnParticles(this.bx, .25, this.bz, 14, _goldColor, 5.2, .5);
+						if (tackler.team === "home") {
+							this.playerTackles++;
+							this.requestAutoSwitch(tackler, true);
+						} else this.trickStreak = 0;
+					} else {
+						const lungeLen = Math.hypot(tackler.vx, tackler.vz) || 1;
+						const lx = tackler.vx / lungeLen;
+						const lz = tackler.vz / lungeLen;
+						const ax = (this.bx - victim.x) / (Math.hypot(this.bx - victim.x, this.bz - victim.z) || 1);
+						const az = (this.bz - victim.z) / (Math.hypot(this.bx - victim.x, this.bz - victim.z) || 1);
+						const pDirX = lx * .7 + ax * .3;
+						const pDirZ = lz * .7 + az * .3;
+						const pLen = Math.hypot(pDirX, pDirZ) || 1;
+						this.owner = null;
+						this.activePass = null;
+						this.pendingHomeShot = null;
+						this.activeShotId = 0;
+						this.assistCandidate = null;
+						this.bvx = pDirX / pLen * 6.5;
+						this.bvz = pDirZ / pLen * 6.5;
+						this.bvy = 1.15;
+						this.bSpinY *= .2;
+						victim.stunTimer = .26;
+						this.lastTouchPlayer = tackler;
+						this.lastKicker = victim;
+						this.lastKickerIgnore = .18;
+						this.interceptIgnorePlayer = tackler;
+						this.interceptIgnoreTimer = .16;
+						this.kickLockout = .08;
+						soundEngine.pass();
+						this.spawnParticles(this.bx, .22, this.bz, 9, _whiteColor, 4, .34);
+						if (tackler.team === "home") this.requestAutoSwitch(tackler, true);
+						else this.trickStreak = 0;
+					}
+					break;
+				}
+			} else {
+				if (this.by > .75) continue;
+				if (this.kickLockout > .14) continue;
+				if (tackler === this.lastKicker && this.lastKickerIgnore > 0) continue;
+				if (tackler === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) continue;
+				if (ballDist <= 1.05) {
+					tackler.tackleMadeContact = true;
+					const prevPassTeam = this.activePass?.team || null;
+					const bSpeed = Math.hypot(this.bvx, this.bvz);
+					if (ballDist <= .68 && bSpeed < 11.5) {
+						tackler.firstTouchTimer = 0;
+						tackler.touchOffX = 0;
+						tackler.touchOffZ = 0;
+						this.owner = tackler;
+						this.activePass = null;
+						this.pendingHomeShot = null;
+						this.activeShotId = 0;
+						if (this.assistCandidate && this.assistCandidate.team !== tackler.team) this.assistCandidate = null;
+						this.lastTouchPlayer = tackler;
+						this.kickLockout = .18;
+						this.spawnParticles(this.bx, .22, this.bz, 10, _goldColor, 4.2, .36);
+						if (tackler.team === "home") {
+							this.playerTackles++;
+							this.requestAutoSwitch(tackler, true);
+						} else if (prevPassTeam === "home") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
+					} else {
+						const lungeLen = Math.hypot(tackler.vx, tackler.vz) || 1;
+						const knockSpeed = bSpeed > 12 ? MathUtils.clamp(bSpeed * .55, 6.5, 11.5) : 6.5;
+						this.bvx = tackler.vx / lungeLen * knockSpeed;
+						this.bvz = tackler.vz / lungeLen * knockSpeed;
+						this.bvy = Math.max(this.bvy, 1.05);
+						this.bSpinY *= .25;
+						this.activePass = null;
+						this.activeShotId = 0;
+						if (this.assistCandidate && this.assistCandidate.team !== tackler.team) this.assistCandidate = null;
+						if (this.pendingHomeShot && !this.pendingHomeShot.counted && this.bvx > 1.5) this.pendingHomeShot.predictedOnTarget = this.predictShotOnTarget(this.bx, this.by, this.bz, this.bvx, this.bvy, this.bvz, this.bSpinY, this.halfW);
+						this.lastTouchPlayer = tackler;
+						this.interceptIgnorePlayer = tackler;
+						this.interceptIgnoreTimer = .22;
+						soundEngine.pass();
+						this.spawnParticles(this.bx, .22, this.bz, 8, _whiteColor, 3.8, .32);
+						if (tackler.team === "home") this.requestAutoSwitch(tackler, true);
+						else if (prevPassTeam === "home") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
+					}
+					break;
+				}
+			}
+		}
 		if (this.owner) {
 			const o = this.owner;
-			const lead = .52;
-			const tx = o.x + Math.sin(o.facing) * lead;
-			const tz = o.z + Math.cos(o.facing) * lead;
-			this.bx = MathUtils.damp(this.bx, tx, 20, dt);
-			this.bz = MathUtils.damp(this.bz, tz, 20, dt);
-			this.by = MathUtils.damp(this.by, this.ballRadius, 18, dt);
+			const oSpeed = Math.hypot(o.vx, o.vz);
+			const maxSprintLead = this.config.mode === "street" ? .72 : .82;
+			const runRef = 7.75;
+			let lead;
+			let tetherLambda;
+			if (oSpeed <= runRef) {
+				const t = MathUtils.clamp(oSpeed / runRef, 0, 1);
+				lead = MathUtils.lerp(.48, .58, t);
+				tetherLambda = MathUtils.lerp(20, 16, t);
+			} else {
+				const t = MathUtils.clamp((oSpeed - runRef) / 3.0999999999999996, 0, 1);
+				lead = MathUtils.lerp(.58, maxSprintLead, t);
+				tetherLambda = MathUtils.lerp(16, 11.5, t);
+			}
+			const fwdX = Math.sin(o.facing);
+			const fwdZ = Math.cos(o.facing);
+			const rightX = Math.cos(o.facing);
+			const rightZ = -Math.sin(o.facing);
+			let fwdTap = 0;
+			let latTap = 0;
+			if (oSpeed > .8 && o.firstTouchTimer <= 0) {
+				const cutScale = o.cutBackTimer > 0 ? .45 : 1;
+				fwdTap = Math.max(0, Math.sin(o.walkPhase * 2)) * (.03 + Math.min(.08, oSpeed * .008)) * cutScale;
+				latTap = Math.sin(o.walkPhase) * (.035 + Math.min(.035, oSpeed * .0035)) * cutScale;
+			}
+			let tx = o.x + fwdX * (lead + fwdTap) + rightX * latTap;
+			let tz = o.z + fwdZ * (lead + fwdTap) + rightZ * latTap;
+			let yLambda = 18;
+			if (o.cutBackTimer > 0) tetherLambda = Math.min(tetherLambda, 10);
+			if (o.firstTouchTimer > 0 && o.firstTouchDuration > .001) {
+				const remain = MathUtils.clamp(o.firstTouchTimer / o.firstTouchDuration, 0, 1);
+				tx = MathUtils.lerp(tx, o.x + o.touchOffX, remain);
+				tz = MathUtils.lerp(tz, o.z + o.touchOffZ, remain);
+				tetherLambda = MathUtils.lerp(tetherLambda, 9, remain);
+				yLambda = 10;
+			}
+			tx = MathUtils.clamp(tx, -this.halfW + this.ballRadius, this.halfW - this.ballRadius);
+			tz = MathUtils.clamp(tz, -this.halfH + this.ballRadius, this.halfH - this.ballRadius);
+			this.bx = MathUtils.damp(this.bx, tx, tetherLambda, dt);
+			this.bz = MathUtils.damp(this.bz, tz, tetherLambda, dt);
+			const targetY = o.role === "keeper" && o.keeperHoldTimer > 0 ? .92 : this.ballRadius;
+			this.by = MathUtils.damp(this.by, targetY, yLambda, dt);
 			this.bvx = o.vx;
 			this.bvz = o.vz;
 			this.bvy = 0;
-			this.bSpinY *= .85;
+			this.bSpinY *= Math.pow(.01, dt);
 			return;
 		}
 		if (this.kickLockout > 0) return;
+		const ballSpeed = Math.hypot(this.bvx, this.bvz);
+		if (this.activePass && !this.activePass.deflected && this.by <= .95 && ballSpeed > 4.5) {
+			const pass = this.activePass;
+			let interceptor = null;
+			let bestInterceptDist = this.config.mode === "street" && this.teamSize === 3 ? .68 : .76;
+			for (let i = 0; i < this.players.length; i++) {
+				const p = this.players[i];
+				if (p.team === pass.team || p.role === "keeper" || p.stunTimer > 0) continue;
+				if (p === this.lastKicker && this.lastKickerIgnore > 0) continue;
+				if (p === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) continue;
+				const { dist: sweptDist } = this.pointToSegmentDist(p.x, p.z, this.prevBx, this.prevBz, this.bx, this.bz);
+				if (sweptDist < bestInterceptDist) {
+					bestInterceptDist = sweptDist;
+					interceptor = p;
+				}
+			}
+			if (interceptor) {
+				this.lastTouchPlayer = interceptor;
+				this.interceptIgnorePlayer = interceptor;
+				this.interceptIgnoreTimer = .24;
+				if (ballSpeed <= 16.5) {
+					if (this.applyFirstTouch(interceptor)) {
+						this.owner = interceptor;
+						this.activePass = null;
+						this.assistCandidate = null;
+						soundEngine.pass();
+						this.spawnParticles(this.bx, Math.max(.2, this.by), this.bz, 6, _goldColor, 3, .28);
+						if (interceptor.team === "home" && interceptor.role !== "keeper") this.requestAutoSwitch(interceptor, true);
+						else if (pass.team === "home") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
+					}
+					return;
+				} else {
+					pass.deflected = true;
+					this.assistCandidate = null;
+					const outX = this.bx - pass.passer.x;
+					const outZ = this.bz - pass.passer.z;
+					const outLen = Math.hypot(outX, outZ) || 1;
+					const sideSign = (interceptor.z - this.bz) * outX - (interceptor.x - this.bx) * outZ >= 0 ? 1 : -1;
+					const deflectSpeed = ballSpeed * .42;
+					this.bvx = (-this.bvx / ballSpeed * .35 + -outZ / outLen * sideSign * .78) * deflectSpeed;
+					this.bvz = (-this.bvz / ballSpeed * .35 + outX / outLen * sideSign * .78) * deflectSpeed;
+					this.bvy = Math.max(this.bvy, 1.45);
+					soundEngine.pass();
+					this.spawnParticles(this.bx, Math.max(.2, this.by), this.bz, 8, _whiteColor, 3.6, .32);
+					if (pass.team === "home") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
+					return;
+				}
+			}
+		}
 		let closest = null;
 		let bestD = .92;
 		this.players.forEach((p) => {
 			if (p.stunTimer > 0) return;
+			if (p === this.lastKicker && this.lastKickerIgnore > 0) return;
+			if (p === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) return;
 			if (this.by > 1.35 && p.role !== "keeper") return;
 			const d = Math.hypot(p.x - this.bx, p.z - this.bz);
 			if (d < bestD) {
@@ -48562,10 +49313,135 @@ var StreetFootballEngine = class {
 		});
 		if (closest) {
 			const picked = closest;
-			this.owner = picked;
-			this.lastTouchPlayer = picked;
-			if (picked.team === "home" && picked.role !== "keeper") this.controlledIdx = this.players.indexOf(picked);
+			const prevPassTeam = this.activePass?.team || null;
+			if (this.applyFirstTouch(picked)) {
+				this.owner = picked;
+				this.lastTouchPlayer = picked;
+				this.activePass = null;
+				this.pendingHomeShot = null;
+				this.activeShotId = 0;
+				if (this.assistCandidate && this.assistCandidate.team !== picked.team) this.assistCandidate = null;
+				if (picked.role === "keeper") picked.keeperHoldTimer = .45;
+				if (picked.team === "home" && picked.role !== "keeper") this.requestAutoSwitch(picked, true);
+				else if (prevPassTeam === "home" && picked.team === "away") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
+			} else if (prevPassTeam === "home" && picked.team === "away") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
 		}
+	}
+	/** Single-decision swept goalkeeper save evaluation (frame-rate independent across 20-60 FPS). */
+	evaluateGoalkeeperSaves() {
+		if (this.owner || this.phase !== "playing") return false;
+		const ballSpeed = Math.hypot(this.bvx, this.bvz);
+		if (ballSpeed < 5.5) return false;
+		const baseAwayProb = this.config.difficulty === "rookie" ? .46 : this.config.difficulty === "legend" ? .76 : .6;
+		for (let i = 0; i < this.players.length; i++) {
+			const gk = this.players[i];
+			if (gk.role !== "keeper" || gk.stunTimer > 0) continue;
+			const attackDir = gk.team === "home" ? 1 : -1;
+			if (!(gk.team === "away" && this.bvx > 5.5 && this.bx > this.halfW - 6.8 || gk.team === "home" && this.bvx < -5.5 && this.bx < -(this.halfW - 6.8))) continue;
+			const planeX = gk.x + attackDir * .18;
+			const dxSeg = this.bx - this.prevBx;
+			let crossesPlane = false;
+			let isPointBlank = false;
+			let frac = 1;
+			if (gk.team === "away") {
+				if (this.prevBx <= planeX && this.bx >= planeX && dxSeg > 1e-5) {
+					crossesPlane = true;
+					frac = MathUtils.clamp((planeX - this.prevBx) / dxSeg, 0, 1);
+				} else if (this.prevBx > planeX && this.prevBx <= this.halfW && this.bvx > 5.5) {
+					const prox = this.pointToSegmentDist(gk.x, gk.z, this.prevBx, this.prevBz, this.bx, this.bz);
+					if (prox.dist <= 1.25) {
+						crossesPlane = true;
+						isPointBlank = true;
+						frac = prox.t;
+					}
+				}
+			} else if (this.prevBx >= planeX && this.bx <= planeX && dxSeg < -1e-5) {
+				crossesPlane = true;
+				frac = MathUtils.clamp((planeX - this.prevBx) / dxSeg, 0, 1);
+			} else if (this.prevBx < planeX && this.prevBx >= -this.halfW && this.bvx < -5.5) {
+				const prox = this.pointToSegmentDist(gk.x, gk.z, this.prevBx, this.prevBz, this.bx, this.bz);
+				if (prox.dist <= 1.25) {
+					crossesPlane = true;
+					isPointBlank = true;
+					frac = prox.t;
+				}
+			}
+			if (!crossesPlane) continue;
+			const hitX = MathUtils.lerp(this.prevBx, this.bx, frac);
+			const hitY = MathUtils.lerp(this.prevBy, this.by, frac);
+			const hitZ = MathUtils.lerp(this.prevBz, this.bz, frac);
+			if (Math.abs(hitZ) > this.goalHalfWidth + .22) continue;
+			if (hitY < this.ballRadius - .1 || hitY > this.goalHeight + .08) continue;
+			const formatMaxReach = this.teamSize === 5 ? 2.15 : 1.98;
+			const maxLatReach = Math.min(formatMaxReach, this.goalHalfWidth * .72);
+			const latDist = Math.abs(hitZ - gk.z);
+			if (latDist > maxLatReach) continue;
+			if (this.activeShotId === 0) this.activeShotId = this.nextShotId++;
+			if (gk.lastEvalShotId === this.activeShotId) continue;
+			gk.lastEvalShotId = this.activeShotId;
+			const latRatio = MathUtils.clamp(latDist / maxLatReach, 0, 1);
+			const heightRatio = MathUtils.clamp((hitY - .45) / Math.max(.5, this.goalHeight - .45), 0, 1);
+			const speedPenalty = ballSpeed > 15 ? -MathUtils.clamp((ballSpeed - 15) / 19, 0, 1) * .16 : MathUtils.clamp((15 - ballSpeed) / 10, 0, 1) * .08;
+			const pointBlankPenalty = isPointBlank ? -.18 : 0;
+			const baseProb = gk.team === "away" ? baseAwayProb : .62;
+			const saveChance = MathUtils.clamp(baseProb - latRatio * .24 - heightRatio * .1 + speedPenalty + pointBlankPenalty + .04, .12, .9);
+			const sideDot = (hitZ - gk.z) * -Math.sin(gk.facing) + (hitX - gk.x) * Math.cos(gk.facing);
+			const diveDir = Math.abs(sideDot) > .28 ? sideDot > 0 ? -1 : 1 : 0;
+			const diveHeight = MathUtils.clamp((hitY - .4) / Math.max(.5, this.goalHeight - .5), 0, 1);
+			const diveDuration = .36 + latRatio * .09;
+			if (Math.random() < saveChance) {
+				if (gk.team === "away") this.recordPendingShotOnTarget(true);
+				gk.diveDuration = diveDuration;
+				gk.diveTimer = diveDuration;
+				gk.diveDir = diveDir;
+				gk.diveHeight = diveHeight;
+				gk.vz = MathUtils.clamp((hitZ - gk.z) * 5.2, -7.2, 7.2);
+				gk.vx = 0;
+				this.bx = hitX;
+				this.by = MathUtils.clamp(hitY, this.ballRadius, this.goalHeight);
+				this.bz = hitZ;
+				this.activePass = null;
+				this.lastTouchPlayer = gk;
+				if (ballSpeed < 16 && latRatio < .58 && hitY < this.goalHeight * .78) {
+					this.owner = gk;
+					gk.keeperHoldTimer = .45;
+					this.assistCandidate = null;
+					this.pendingHomeShot = null;
+					this.activeShotId = 0;
+					this.bvx = 0;
+					this.bvy = 0;
+					this.bvz = 0;
+					this.bSpinY = 0;
+					soundEngine.save();
+					this.spawnParticles(this.bx, this.by, this.bz, 9, _whiteColor, 3.6, .36);
+					this.fireCommentary("save", gk.name, "Clean catch under pressure!");
+				} else {
+					const outSign = Math.abs(hitZ - gk.z) > .08 ? Math.sign(hitZ - gk.z) : hitZ >= 0 ? 1 : -1;
+					this.bvx = attackDir * (3.8 + ballSpeed * .22);
+					this.bvz = outSign * (5.2 + Math.random() * 1.4);
+					this.bvy = 1.6 + diveHeight * 1.3;
+					this.bSpinY *= .25;
+					this.kickLockout = .24;
+					this.interceptIgnorePlayer = gk;
+					this.interceptIgnoreTimer = .28;
+					this.assistCandidate = null;
+					this.pendingHomeShot = null;
+					this.activeShotId = 0;
+					soundEngine.save();
+					this.spawnParticles(this.bx, this.by, this.bz, 11, _whiteColor, 4.8, .42);
+					this.fireCommentary("save", gk.name, "Acrobatic fingertip stop!");
+				}
+				return true;
+			}
+			if (latRatio > .2) {
+				gk.diveDuration = .35 + latRatio * .09;
+				gk.diveTimer = gk.diveDuration;
+				gk.diveDir = diveDir;
+				gk.diveHeight = diveHeight;
+				gk.vz = MathUtils.clamp((hitZ - gk.z) * 2.8, -4.5, 4.5);
+			}
+		}
+		return false;
 	}
 	updateBallPhysics(dt) {
 		if (this.owner) return;
@@ -48630,7 +49506,9 @@ var StreetFootballEngine = class {
 				}
 			}
 		}
+		if (this.evaluateGoalkeeperSaves()) return;
 		if (this.phase === "playing") {
+			if (this.bx > this.halfW - this.ballRadius * .2 && insideMouthZ && insideMouthY) this.recordPendingShotOnTarget(false);
 			if (this.bx > this.halfW + this.ballRadius * .6 && insideMouthZ && insideMouthY) {
 				this.registerGoal("home");
 				return;
@@ -48658,6 +49536,7 @@ var StreetFootballEngine = class {
 			if (this.bx > this.halfW - this.ballRadius) {
 				this.bx = this.halfW - this.ballRadius;
 				this.bvx = -Math.abs(this.bvx) * wallRestitution;
+				this.pendingHomeShot = null;
 				soundEngine.wallBounce();
 			} else if (this.bx < -this.halfW + this.ballRadius) {
 				this.bx = -this.halfW + this.ballRadius;
@@ -48671,10 +49550,11 @@ var StreetFootballEngine = class {
 		this.phaseTimer = 2.4;
 		this.goalTeam = scoringTeam;
 		if (scoringTeam === "home") {
+			this.recordPendingShotOnTarget(false);
 			this.scoreHome++;
 			this.netBulgeRight = .55;
 			if (this.lastTouchPlayer?.isHero) this.playerGoals++;
-			else if (this.assistCandidate?.isHero) this.playerAssists++;
+			else if (this.assistCandidate?.isHero && this.assistCandidate.team === "home") this.playerAssists++;
 			this.goalScorer = this.lastTouchPlayer?.team === "home" ? this.lastTouchPlayer.name : this.config.profile.name;
 			this.goalDetail = this.trickStreak > 0 ? "Street skill combo finish!" : "Thunderbolt under the lights!";
 		} else {
@@ -48684,6 +49564,9 @@ var StreetFootballEngine = class {
 			this.goalDetail = `${this.config.awayClub.name} strike back`;
 			this.trickStreak = 0;
 		}
+		this.pendingHomeShot = null;
+		this.activeShotId = 0;
+		this.assistCandidate = null;
 		this.lastGoalMinute = Math.min(90, Math.max(1, Math.round((this.matchDuration - this.timeRemaining) / this.matchDuration * 90)));
 		this.hitstopTimer = .055;
 		this.shakeIntensity = .65;
@@ -48794,11 +49677,34 @@ var StreetFootballEngine = class {
 				p.rig.body.rotation.y = MathUtils.damp(p.rig.body.rotation.y, 0, 14, dt);
 				p.rig.body.position.y = 0;
 			}
-			if (p.tackleTimer > 0) {
+			if (p.diveTimer > 0 && p.diveDuration > .01) {
+				const prog = 1 - p.diveTimer / p.diveDuration;
+				const arc = Math.sin(prog * Math.PI);
+				const tilt = p.diveDir !== 0 ? 1.18 * arc : .22 * arc;
+				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, p.diveDir * tilt, 22, dt);
+				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, p.diveDir === 0 ? .32 * arc : .08 * arc, 18, dt);
+				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, -p.diveDir * .28 * arc, 22, dt);
+				p.rig.body.position.y = Math.max(0, (.12 + p.diveHeight * .28) * arc);
+				const armReach = p.diveDir !== 0 ? -2.45 * arc : -1.35 * arc;
+				p.rig.leftArmPivot.rotation.x = MathUtils.damp(p.rig.leftArmPivot.rotation.x, armReach, 20, dt);
+				p.rig.rightArmPivot.rotation.x = MathUtils.damp(p.rig.rightArmPivot.rotation.x, armReach, 20, dt);
+				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, p.diveDir * .35 * arc, 20, dt);
+				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, p.diveDir * .35 * arc, 20, dt);
+				p.rig.leftLegPivot.rotation.x = MathUtils.damp(p.rig.leftLegPivot.rotation.x, .25 * arc, 16, dt);
+				p.rig.rightLegPivot.rotation.x = MathUtils.damp(p.rig.rightLegPivot.rotation.x, -.25 * arc, 16, dt);
+			} else if (p.tackleTimer > 0) {
+				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, 0, 14, dt);
+				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, 0, 14, dt);
+				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 14, dt);
+				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 14, dt);
 				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, -.78, 16, dt);
 				p.rig.leftLegPivot.rotation.x = 1.1;
 				p.rig.rightLegPivot.rotation.x = -.35;
 			} else {
+				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, 0, 12, dt);
+				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, 0, 12, dt);
+				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 12, dt);
+				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 12, dt);
 				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, speed * .025, 10, dt);
 				if (speed > .35) {
 					p.walkPhase += dt * (4.5 + speed * 1.45);
@@ -48818,7 +49724,7 @@ var StreetFootballEngine = class {
 			const isControlled = p.team === "home" && idx === this.controlledIdx && this.phase === "playing";
 			p.rig.selectionRing.visible = isControlled;
 			p.rig.selectionRing.material.opacity = isControlled ? .82 : 0;
-			const showCharge = isControlled && this.shotCharge > .04;
+			const showCharge = isControlled && this.shotCharge >= .02;
 			p.rig.chargeArc.visible = showCharge;
 			if (showCharge) {
 				const mat = p.rig.chargeArc.material;
@@ -48884,6 +49790,11 @@ var StreetFootballEngine = class {
 	updateCrowd(dt, excited) {
 		if (!this.arena) return;
 		this.crowdAnimTimer += dt * (excited ? 9.5 : 2.1);
+		this.crowdUpdateAccum += dt;
+		const interval = excited ? this.graphicsConfig.crowdExcitedInterval : this.graphicsConfig.crowdAmbientInterval;
+		if (excited === this.crowdLastExcited && this.crowdUpdateAccum < interval) return;
+		this.crowdLastExcited = excited;
+		this.crowdUpdateAccum = 0;
 		const { crowdMesh, crowdBasePositions, crowdCount } = this.arena;
 		const amp = excited ? .42 : .05;
 		for (let i = 0; i < crowdCount; i++) {
@@ -48901,37 +49812,42 @@ var StreetFootballEngine = class {
 	}
 	updateRain(dt) {
 		if (!this.arena) return;
+		this.rainUpdateAccum += dt;
+		if (this.rainUpdateAccum < this.graphicsConfig.rainInterval) return;
+		const stepDt = this.rainUpdateAccum;
+		this.rainUpdateAccum = 0;
 		const attr = this.arena.rainPoints.geometry.attributes.position;
+		const drop = stepDt * 11.5;
 		for (let i = 0; i < attr.count; i++) {
-			let y = attr.getY(i) - dt * 11.5;
+			let y = attr.getY(i) - drop;
 			if (y < 0) y = 13.5 + Math.random() * 2;
 			attr.setY(i, y);
 		}
 		attr.needsUpdate = true;
 	}
 	updateParticles(dt) {
-		for (let i = this.particles.length - 1; i >= 0; i--) {
+		if (!this.particlesNeedFlush) return;
+		let activeCount = 0;
+		for (let i = 0; i < this.maxParticles; i++) {
 			const pt = this.particles[i];
-			pt.life -= dt;
-			if (pt.life <= 0) {
-				this.particles.splice(i, 1);
-				continue;
+			if (pt.life > 0) {
+				pt.life -= dt;
+				if (pt.life > 0) {
+					activeCount++;
+					pt.vy -= 12 * dt;
+					pt.x += pt.vx * dt;
+					pt.y = Math.max(.05, pt.y + pt.vy * dt);
+					pt.z += pt.vz * dt;
+					const s = pt.life / pt.maxLife * pt.size;
+					_dummy.position.set(pt.x, pt.y, pt.z);
+					_dummy.rotation.set(pt.life * 6, pt.life * 4, 0);
+					_dummy.scale.setScalar(s);
+					_dummy.updateMatrix();
+					this.particleMesh.setMatrixAt(i, _dummy.matrix);
+					this.particleMesh.setColorAt(i, pt.color);
+					continue;
+				}
 			}
-			pt.vy -= 12 * dt;
-			pt.x += pt.vx * dt;
-			pt.y = Math.max(.05, pt.y + pt.vy * dt);
-			pt.z += pt.vz * dt;
-		}
-		for (let i = 0; i < this.maxParticles; i++) if (i < this.particles.length) {
-			const pt = this.particles[i];
-			const s = pt.life / pt.maxLife * pt.size;
-			_dummy.position.set(pt.x, pt.y, pt.z);
-			_dummy.rotation.set(pt.life * 6, pt.life * 4, 0);
-			_dummy.scale.setScalar(s);
-			_dummy.updateMatrix();
-			this.particleMesh.setMatrixAt(i, _dummy.matrix);
-			this.particleMesh.setColorAt(i, pt.color);
-		} else {
 			_dummy.position.set(0, -30, 0);
 			_dummy.scale.setScalar(.001);
 			_dummy.updateMatrix();
@@ -48939,6 +49855,7 @@ var StreetFootballEngine = class {
 		}
 		this.particleMesh.instanceMatrix.needsUpdate = true;
 		if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+		this.particlesNeedFlush = activeCount > 0;
 	}
 	dampAngle(a, b, lambda, dt) {
 		let diff = b - a;
@@ -49582,6 +50499,34 @@ var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutRepo
 	const [loadingScout, setLoadingScout] = import_react.useState(false);
 	const [scoutError, setScoutError] = import_react.useState(null);
 	const [downloading, setDownloading] = import_react.useState(false);
+	const [tilt, setTilt] = import_react.useState({
+		rx: 0,
+		ry: 0,
+		gx: 50,
+		gy: 35,
+		active: false
+	});
+	const handleCardPointerMove = (e) => {
+		const rect = e.currentTarget.getBoundingClientRect();
+		const px = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+		const py = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+		setTilt({
+			rx: (.5 - py) * 9,
+			ry: (px - .5) * 11,
+			gx: px * 100,
+			gy: py * 100,
+			active: true
+		});
+	};
+	const handleCardPointerLeave = () => {
+		setTilt({
+			rx: 0,
+			ry: 0,
+			gx: 50,
+			gy: 35,
+			active: false
+		});
+	};
 	const rankInfo = getRankForRespect(stats.respect);
 	const displayName = selectedPlayer?.displayName || profile.name;
 	const nickname = selectedPlayer ? selectedPlayer.nickname : profile.nickname;
@@ -49817,7 +50762,7 @@ var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutRepo
 								/* @__PURE__ */ import_jsx_runtime.jsx("img", {
 									src: p.portraitUrl,
 									alt: p.displayName,
-									className: "w-full h-full object-cover object-top",
+									className: `w-full h-full object-cover object-top transition-transform duration-200 ${active ? "portrait-alive-subtle" : ""}`,
 									loading: "lazy"
 								}),
 								isHero && /* @__PURE__ */ import_jsx_runtime.jsx(Crown, { className: "absolute top-1 right-1 w-3 h-3 text-[#f2b72c] drop-shadow" }),
@@ -49845,116 +50790,139 @@ var StrikerCard = ({ profile, stats, world, club, scoutReport, onUpdateScoutRepo
 			children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 				className: "lg:col-span-5 flex justify-center",
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "relative w-full max-w-[360px] aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border-2 border-[#f2b72c]/65",
-					children: [portraitUrl ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
-						src: portraitUrl,
-						alt: displayName,
-						className: "absolute inset-0 w-full h-full object-cover object-top"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "absolute inset-0",
-						style: { background: "linear-gradient(180deg, rgba(9,11,15,0.52) 0%, rgba(9,11,15,0.04) 24%, rgba(9,11,15,0.08) 58%, rgba(9,11,15,0.72) 70%, rgba(9,11,15,0.94) 82%, rgba(9,11,15,0.98) 100%)" }
-					})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
-						src: CARD_BG_URL,
-						alt: "Obsidian and gold Striker Card background",
-						referrerPolicy: "no-referrer",
-						className: "absolute inset-0 w-full h-full object-cover"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/92" })] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "relative h-full flex flex-col justify-between p-6 text-white",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-start justify-between",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-								className: "font-display font-extrabold text-6xl leading-none gold-gradient-text font-mono-num drop-shadow",
-								children: ovrLabel
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "text-[11px] font-bold tracking-wider text-white mt-1 drop-shadow",
-								children: [
-									position,
-									" · #",
-									jerseyNumber
-								]
-							})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "flex flex-col items-end gap-1",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
-									shortName: club.shortName,
-									primaryHex: club.primaryHex,
-									secondaryHex: club.secondaryHex,
-									size: 48
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-									className: "text-[9px] font-extrabold tracking-widest text-[#f2b72c] drop-shadow",
-									children: "EC SUPER STRIKERS"
+					className: "relative w-full max-w-[360px]",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "card-stadium-glow pointer-events-none absolute -inset-3 rounded-2xl -z-0",
+						style: { background: "radial-gradient(circle at 50% 35%, rgba(242,183,44,0.34) 0%, rgba(242,183,44,0.08) 48%, rgba(242,183,44,0) 76%)" }
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						onPointerMove: handleCardPointerMove,
+						onPointerLeave: handleCardPointerLeave,
+						onPointerCancel: handleCardPointerLeave,
+						style: {
+							transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+							transition: tilt.active ? "transform 90ms ease-out" : "transform 420ms cubic-bezier(0.16, 1, 0.3, 1)"
+						},
+						className: "card-enter card-foil-sweep relative z-[1] w-full aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border-2 border-[#f2b72c]/70 select-none",
+						children: [portraitUrl ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+								src: portraitUrl,
+								alt: displayName,
+								className: "absolute inset-0 w-full h-full object-cover object-top portrait-alive"
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "pointer-events-none absolute inset-0 transition-opacity duration-200",
+								style: {
+									opacity: tilt.active ? .55 : 0,
+									background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,235,170,0.28) 0%, rgba(255,224,138,0) 56%)`
+								}
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "absolute inset-0",
+								style: { background: "linear-gradient(180deg, rgba(9,11,15,0.52) 0%, rgba(9,11,15,0.04) 24%, rgba(9,11,15,0.08) 58%, rgba(9,11,15,0.72) 70%, rgba(9,11,15,0.94) 82%, rgba(9,11,15,0.98) 100%)" }
+							})
+						] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+							src: CARD_BG_URL,
+							alt: "Obsidian and gold Striker Card background",
+							referrerPolicy: "no-referrer",
+							className: "absolute inset-0 w-full h-full object-cover"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/92" })] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "relative h-full flex flex-col justify-between p-6 text-white",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-start justify-between",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "font-display font-extrabold text-6xl leading-none gold-gradient-text font-mono-num drop-shadow",
+									children: ovrLabel
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "text-[11px] font-bold tracking-wider text-white mt-1 drop-shadow",
+									children: [
+										position,
+										" · #",
+										jerseyNumber
+									]
+								})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex flex-col items-end gap-1",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(ClubBadge, {
+										shortName: club.shortName,
+										primaryHex: club.primaryHex,
+										secondaryHex: club.secondaryHex,
+										size: 48
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "text-[9px] font-extrabold tracking-widest text-[#f2b72c] drop-shadow",
+										children: "EC SUPER STRIKERS"
+									})]
 								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-2.5",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "text-center",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+												className: "font-display font-extrabold text-3xl tracking-wide leading-tight text-white drop-shadow",
+												children: displayName
+											}),
+											nickname && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "text-xs text-[#f2b72c] font-semibold mt-0.5",
+												children: [
+													"“",
+													nickname,
+													"”"
+												]
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "text-[11px] text-white/80 mt-0.5",
+												children: [
+													club.name,
+													" · ",
+													world.town,
+													" · ",
+													preferredFoot,
+													" Foot"
+												]
+											})
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-center text-[11px] font-semibold tracking-wider text-[#f2b72c]",
+										children: rankTitle
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-4 gap-2 pt-2.5 border-t border-[#f2b72c]/40 text-center",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "font-display font-bold text-xl leading-none text-[#ffe08a] font-mono-num",
+												children: showRealStats ? stats.respect.toLocaleString() : "—"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-[10px] text-white/65 mt-1",
+												children: "Respect"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+												children: showRealStats ? stats.goals : "—"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-[10px] text-white/65 mt-1",
+												children: "Goals"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+												children: showRealStats ? stats.wins : "—"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-[10px] text-white/65 mt-1",
+												children: "Wins"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "font-display font-bold text-xl leading-none text-white font-mono-num",
+												children: showRealStats ? stats.trophies : "—"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-[10px] text-white/65 mt-1",
+												children: "Cups"
+											})] })
+										]
+									})
+								]
 							})]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "space-y-2.5",
-							children: [
-								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "text-center",
-									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-											className: "font-display font-extrabold text-3xl tracking-wide leading-tight text-white drop-shadow",
-											children: displayName
-										}),
-										nickname && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "text-xs text-[#f2b72c] font-semibold mt-0.5",
-											children: [
-												"“",
-												nickname,
-												"”"
-											]
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "text-[11px] text-white/80 mt-0.5",
-											children: [
-												club.name,
-												" · ",
-												world.town,
-												" · ",
-												preferredFoot,
-												" Foot"
-											]
-										})
-									]
-								}),
-								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-									className: "text-center text-[11px] font-semibold tracking-wider text-[#f2b72c]",
-									children: rankTitle
-								}),
-								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "grid grid-cols-4 gap-2 pt-2.5 border-t border-[#f2b72c]/40 text-center",
-									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "font-display font-bold text-xl leading-none text-[#ffe08a] font-mono-num",
-											children: showRealStats ? stats.respect.toLocaleString() : "—"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "text-[10px] text-white/65 mt-1",
-											children: "Respect"
-										})] }),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-											children: showRealStats ? stats.goals : "—"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "text-[10px] text-white/65 mt-1",
-											children: "Goals"
-										})] }),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-											children: showRealStats ? stats.wins : "—"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "text-[10px] text-white/65 mt-1",
-											children: "Wins"
-										})] }),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "font-display font-bold text-xl leading-none text-white font-mono-num",
-											children: showRealStats ? stats.trophies : "—"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-											className: "text-[10px] text-white/65 mt-1",
-											children: "Cups"
-										})] })
-									]
-								})
-							]
 						})]
-					})]
+					}, selectedPlayer?.id || "career")]
 				})
 			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "lg:col-span-7 space-y-6",
@@ -50640,18 +51608,19 @@ var SquadSelectorModal = ({ roster, selection, teamSize, onChangeTeamSize, onUpd
 					className: "flex-1 overflow-y-auto p-3 sm:p-5",
 					children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 						className: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3.5",
-						children: roster.map((player) => {
+						children: roster.map((player, idx) => {
 							const isHero = player.id === selection.heroId;
 							const isStarting = activeSet.has(player.id);
 							return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: `rounded-xl border overflow-hidden flex flex-col transition-colors ${isHero ? "border-[#f2b72c] bg-[#f2b72c]/12 shadow-[0_0_20px_rgba(242,183,44,0.2)]" : isStarting ? "border-[#38bdf8]/80 bg-[#38bdf8]/8" : "border-white/12 bg-[#12151c]"}`,
+								className: `group rounded-xl border overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 ${isHero ? "border-[#f2b72c] bg-[#f2b72c]/12 shadow-[0_0_20px_rgba(242,183,44,0.2)]" : isStarting ? "border-[#38bdf8]/80 bg-[#38bdf8]/8" : "border-white/12 bg-[#12151c]"}`,
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-									className: "relative aspect-[3/4] w-full bg-[#090b0f] overflow-hidden",
+									className: `relative aspect-[3/4] w-full bg-[#090b0f] overflow-hidden ${isHero ? "card-foil-sweep" : ""}`,
 									children: [
 										/* @__PURE__ */ import_jsx_runtime.jsx("img", {
 											src: player.portraitUrl,
 											alt: player.displayName,
-											className: "w-full h-full object-cover object-top",
+											className: `w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105 ${isHero ? "portrait-alive" : "portrait-alive-subtle"}`,
+											style: isHero ? void 0 : { animationDelay: `${idx * -.9}s` },
 											loading: "lazy"
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-t from-[#090b0f] via-transparent to-black/35" }),
@@ -51641,18 +52610,21 @@ function App() {
 										]
 									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "md:col-span-5 space-y-3 min-w-0",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 											type: "button",
 											onClick: () => handleOpenPlayerCard(activeHeroPlayer.id),
-											className: "group w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] cursor-pointer",
-											children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "grid grid-cols-12 items-stretch",
+											className: "group card-foil-sweep w-full text-left relative rounded-2xl overflow-hidden border-2 border-[#f2b72c]/70 bg-[#0d1016] shadow-[0_12px_36px_rgba(0,0,0,0.65)] transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "card-stadium-glow pointer-events-none absolute -top-10 -left-10 w-44 h-44 rounded-full",
+												style: { background: "radial-gradient(circle, rgba(242,183,44,0.34) 0%, rgba(242,183,44,0) 72%)" }
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "relative z-[1] grid grid-cols-12 items-stretch",
 												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 													className: "col-span-5 relative aspect-[3/4] bg-[#090b0f] overflow-hidden",
 													children: [/* @__PURE__ */ import_jsx_runtime.jsx("img", {
 														src: activeHeroPlayer.portraitUrl,
 														alt: activeHeroPlayer.displayName,
-														className: "w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+														className: "w-full h-full object-cover object-top portrait-alive"
 													}), /* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-r from-transparent to-[#0d1016]/75" })]
 												}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 													className: "col-span-7 p-3.5 sm:p-4 flex flex-col justify-between bg-gradient-to-br from-[#12161e] to-[#090b0f]",
@@ -51694,7 +52666,7 @@ function App() {
 														})
 													]
 												})]
-											})
+											})]
 										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 											className: "bg-[#0e1117]/94 border border-white/12 rounded-xl p-3 space-y-2",
 											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -51710,20 +52682,22 @@ function App() {
 												})]
 											}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 												className: `grid gap-2 ${teamSize === 5 ? "grid-cols-5" : "grid-cols-3"}`,
-												children: activeSquadPlayers.map((p) => {
+												children: activeSquadPlayers.map((p, idx) => {
 													const isHero = p.id === activeHeroPlayer.id;
 													return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 														type: "button",
 														onClick: () => handleOpenPlayerCard(p.id),
 														title: `Open ${p.displayName}'s Striker Card`,
-														className: `rounded-lg overflow-hidden border text-left transition-transform active:scale-95 cursor-pointer bg-[#090b0f] ${isHero ? "border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]" : "border-white/15 hover:border-[#f2b72c]/60"}`,
+														className: `rounded-lg overflow-hidden border text-left transition-transform duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer bg-[#090b0f] ${isHero ? "card-foil-sweep border-[#f2b72c] shadow-[0_0_12px_rgba(242,183,44,0.35)]" : "border-white/15 hover:border-[#f2b72c]/60"}`,
+														style: isHero ? { "--foil-delay": "1.6s" } : void 0,
 														children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 															className: "relative aspect-[3/4] w-full overflow-hidden",
 															children: [
 																/* @__PURE__ */ import_jsx_runtime.jsx("img", {
 																	src: p.portraitUrl,
 																	alt: p.displayName,
-																	className: "w-full h-full object-cover object-top"
+																	className: "w-full h-full object-cover object-top portrait-alive-subtle",
+																	style: { animationDelay: `${idx * -1.4}s` }
 																}),
 																/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "absolute inset-0 bg-gradient-to-t from-black/95 via-transparent to-black/25" }),
 																/* @__PURE__ */ import_jsx_runtime.jsx("span", {
@@ -52144,7 +53118,7 @@ function App() {
 									className: "text-center space-y-2",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "text-xs font-semibold text-[#f2b72c] tracking-wide",
-										children: summary.wonCup ? "Community Cup Champions" : summary.won ? "Full-Time Victory" : summary.draw ? "Full-Time Draw" : "Full-Time"
+										children: summary.wonCup ? "Community Cup Champions" : summary.mode === "tournament" && summary.draw ? summary.isTournamentFinal ? "Cup Final Draw · Replay Required" : "Semi-Final Draw · Replay Required" : summary.won ? "Full-Time Victory" : summary.draw ? "Full-Time Draw" : "Full-Time"
 									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "flex items-center justify-center gap-6 py-2",
 										children: [
@@ -52250,6 +53224,10 @@ function App() {
 										onClick: () => handleKickOff("tournament"),
 										className: "gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer",
 										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trophy, { className: "w-4 h-4" }), "Play Cup Final"]
+									}) : summary.mode === "tournament" && summary.draw ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										onClick: () => handleKickOff("tournament"),
+										className: "gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(RotateCcw, { className: "w-4 h-4" }), summary.isTournamentFinal ? "Replay Cup Final" : "Replay Semi-Final"]
 									}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 										onClick: () => handleKickOff(),
 										className: "gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer",

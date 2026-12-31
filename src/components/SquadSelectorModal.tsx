@@ -177,7 +177,7 @@ export const SquadSelectorModal: React.FC<SquadSelectorModalProps> = ({
         {/* Scrollable 10-Player Portrait Grid */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-5">
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3.5">
-            {roster.map((player) => {
+            {roster.map((player, idx) => {
               const isHero = player.id === selection.heroId;
               const isStarting = activeSet.has(player.id);
               const cardBorder = isHero
@@ -189,14 +189,21 @@ export const SquadSelectorModal: React.FC<SquadSelectorModalProps> = ({
               return (
                 <div
                   key={player.id}
-                  className={`rounded-xl border overflow-hidden flex flex-col transition-colors ${cardBorder}`}
+                  className={`group rounded-xl border overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 ${cardBorder}`}
                 >
                   {/* 3:4 Portrait */}
-                  <div className="relative aspect-[3/4] w-full bg-[#090b0f] overflow-hidden">
+                  <div
+                    className={`relative aspect-[3/4] w-full bg-[#090b0f] overflow-hidden ${
+                      isHero ? 'card-foil-sweep' : ''
+                    }`}
+                  >
                     <img
                       src={player.portraitUrl}
                       alt={player.displayName}
-                      className="w-full h-full object-cover object-top"
+                      className={`w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105 ${
+                        isHero ? 'portrait-alive' : 'portrait-alive-subtle'
+                      }`}
+                      style={isHero ? undefined : { animationDelay: `${idx * -0.9}s` }}
                       loading="lazy"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#090b0f] via-transparent to-black/35" />

@@ -44,6 +44,30 @@ export const StrikerCard: React.FC<StrikerCardProps> = ({
   const [loadingScout, setLoadingScout] = useState(false);
   const [scoutError, setScoutError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [tilt, setTilt] = useState<{ rx: number; ry: number; gx: number; gy: number; active: boolean }>({
+    rx: 0,
+    ry: 0,
+    gx: 50,
+    gy: 35,
+    active: false,
+  });
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const py = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    setTilt({
+      rx: (0.5 - py) * 9,
+      ry: (px - 0.5) * 11,
+      gx: px * 100,
+      gy: py * 100,
+      active: true,
+    });
+  };
+
+  const handleCardPointerLeave = () => {
+    setTilt({ rx: 0, ry: 0, gx: 50, gy: 35, active: false });
+  };
 
   const rankInfo = getRankForRespect(stats.respect);
 
@@ -328,7 +352,9 @@ export const StrikerCard: React.FC<StrikerCardProps> = ({
                     <img
                       src={p.portraitUrl}
                       alt={p.displayName}
-                      className="w-full h-full object-cover object-top"
+                      className={`w-full h-full object-cover object-top transition-transform duration-200 ${
+                        active ? 'portrait-alive-subtle' : ''
+                      }`}
                       loading="lazy"
                     />
                     {isHero && (
@@ -351,25 +377,54 @@ export const StrikerCard: React.FC<StrikerCardProps> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Visual Gold Striker Card with Real Portrait */}
+        {/* Left: Visual Gold Striker Card with Living Portrait */}
         <div className="lg:col-span-5 flex justify-center">
-          <div className="relative w-full max-w-[360px] aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border-2 border-[#f2b72c]/65">
-            {portraitUrl ? (
-              <>
-                <img
-                  src={portraitUrl}
-                  alt={displayName}
-                  className="absolute inset-0 w-full h-full object-cover object-top"
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(9,11,15,0.52) 0%, rgba(9,11,15,0.04) 24%, rgba(9,11,15,0.08) 58%, rgba(9,11,15,0.72) 70%, rgba(9,11,15,0.94) 82%, rgba(9,11,15,0.98) 100%)',
-                  }}
-                />
-              </>
-            ) : (
+          <div className="relative w-full max-w-[360px]">
+            {/* Pulsing golden stadium halo behind card */}
+            <div
+              className="card-stadium-glow pointer-events-none absolute -inset-3 rounded-2xl -z-0"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 35%, rgba(242,183,44,0.34) 0%, rgba(242,183,44,0.08) 48%, rgba(242,183,44,0) 76%)',
+              }}
+            />
+            <div
+              key={selectedPlayer?.id || 'career'}
+              onPointerMove={handleCardPointerMove}
+              onPointerLeave={handleCardPointerLeave}
+              onPointerCancel={handleCardPointerLeave}
+              style={{
+                transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                transition: tilt.active
+                  ? 'transform 90ms ease-out'
+                  : 'transform 420ms cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+              className="card-enter card-foil-sweep relative z-[1] w-full aspect-[3/4] rounded-xl overflow-hidden shadow-2xl bg-[#0d1016] border-2 border-[#f2b72c]/70 select-none"
+            >
+              {portraitUrl ? (
+                <>
+                  <img
+                    src={portraitUrl}
+                    alt={displayName}
+                    className="absolute inset-0 w-full h-full object-cover object-top portrait-alive"
+                  />
+                  {/* Dynamic light glint on hover/touch drag */}
+                  <div
+                    className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+                    style={{
+                      opacity: tilt.active ? 0.55 : 0,
+                      background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,235,170,0.28) 0%, rgba(255,224,138,0) 56%)`,
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(9,11,15,0.52) 0%, rgba(9,11,15,0.04) 24%, rgba(9,11,15,0.08) 58%, rgba(9,11,15,0.72) 70%, rgba(9,11,15,0.94) 82%, rgba(9,11,15,0.98) 100%)',
+                    }}
+                  />
+                </>
+              ) : (
               <>
                 <img
                   src={CARD_BG_URL}
@@ -454,6 +509,7 @@ export const StrikerCard: React.FC<StrikerCardProps> = ({
               </div>
             </div>
           </div>
+        </div>
         </div>
 
         {/* Right: Actions, Rank Progress & AI Scouting Report */}

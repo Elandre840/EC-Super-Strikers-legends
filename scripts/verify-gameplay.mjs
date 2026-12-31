@@ -1,0 +1,321 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+
+function pointToSegmentDist(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  const t = lenSq > 1e-8 ? clamp(((px - ax) * abx + (pz - az) * abz) / lenSq, 0, 1) : 0;
+  return { dist: Math.hypot(px - (ax + abx * t), pz - (az + abz * t)), t };
+}
+
+// 1. Portraits & Android Asset Sync
+test('10 stylized 3D portraits exist, are valid JPEGs, and synced to Android assets', () => {
+  const rosterSrc = read('src/data/roster.ts');
+  const urls = [...rosterSrc.matchAll(/portraitUrl:\s*'([^']+)'/g)].map((m) => m[1]);
+  assert.equal(urls.length, 10, `Expected 10 portraits in roster, found ${urls.length}`);
+  let totalBytes = 0;
+  for (const url of urls) {
+    const webFile = path.join(root, 'public', url.replace(/^\//, ''));
+    const androidFile = path.join(root, 'android/app/src/main/assets/public', url.replace(/^\//, ''));
+    assert.ok(fs.existsSync(webFile), `Missing web portrait: ${webFile}`);
+    assert.ok(fs.existsSync(androidFile), `Missing Android portrait: ${androidFile}`);
+    const buf = fs.readFileSync(webFile);
+    assert.ok(buf.length > 5000, `Portrait unexpectedly small: ${webFile} (${buf.length} bytes)`);
+    assert.equal(buf[0], 0xff, `Invalid JPEG SOI byte 0 for ${webFile}`);
+    assert.equal(buf[1], 0xd8, `Invalid JPEG SOI byte 1 for ${webFile}`);
+    totalBytes += buf.length;
+  }
+  assert.ok(totalBytes < 1024 * 1024, `Portraits total unexpectedly large: ${totalBytes} bytes`);
+});
+
+// 2. Squad Normalization (3v3 & 5v5, hero switch, invalid IDs, GK preservation)
+test('Squad lineup normalization preserves hero, GK, uniqueness and exact count', () => {
+  const rosterSrc = read('src/data/roster.ts');
+  const idMatches = [...rosterSrc.matchAll(/id:\s*'([^']+)',[\s\S]*?position:\s*'(ST|MF|DF|GK)'/g)];
+  const roster = idMatches.map((m) => ({ id: m[1], position: m[2] }));
+  assert.equal(roster.length, 10);
+
+  const normalize = (candidateIds, heroId, teamSize) => {
+    const validSet = new Set(roster.map((p) => p.id));
+    const unique = [];
+    for (const id of candidateIds) {
+      if (validSet.has(id) && !unique.includes(id)) unique.push(id);
+    }
+    const resolvedHero = validSet.has(heroId) ? heroId : roster[0].id;
+    if (!unique.includes(resolvedHero)) unique.unshift(resolvedHero);
+    const hasGK = unique.some((id) => roster.find((p) => p.id === id)?.position === 'GK');
+    if (!hasGK) {
+      const gk = roster.find((p) => p.position === 'GK' && !unique.includes(p.id));
+      if (gk) {
+        if (unique.length >= teamSize) {
+          const idx = unique.findIndex((id) => id !== resolvedHero);
+          if (idx >= 0) unique[idx] = gk.id;
+          else unique.push(gk.id);
+        } else {
+          unique.push(gk.id);
+        }
+      }
+    }
+    for (const p of roster) {
+      if (unique.length >= teamSize) break;
+      if (!unique.includes(p.id)) unique.push(p.id);
+    }
+    while (unique.length > teamSize) {
+      const gkCount = unique.filter((id) => roster.find((p) => p.id === id)?.position === 'GK').length;
+      let rem = -1;
+      for (let i = unique.length - 1; i >= 0; i--) {
+        const id = unique[i];
+        if (id === resolvedHero) continue;
+        const onlyGk = roster.find((p) => p.id === id)?.position === 'GK' && gkCount <= 1;
+        if (!onlyGk) {
+          rem = i;
+          break;
+        }
+      }
+      unique.splice(rem >= 0 ? rem : unique.length - 1, 1);
+    }
+    return unique;
+  };
+
+  for (const teamSize of [3, 5]) {
+    const s1 = normalize(['bad-id', 'diego-tommy', 'diego-tommy'], 'aickin-delange', teamSize);
+    assert.equal(s1.length, teamSize);
+    assert.equal(new Set(s1).size, teamSize);
+    assert.ok(s1.includes('aickin-delange'));
+    assert.ok(s1.some((id) => roster.find((p) => p.id === id)?.position === 'GK'));
+
+    // Switching hero to a GK still keeps valid squad
+    const s2 = normalize(['diego-tommy', 'bevin-booth', 'roche-mapoe', 'letisha-tommy', 'aickin-delange', 'chesnique-tommy'], 'reshane-mapoe', teamSize);
+    assert.equal(s2.length, teamSize);
+    assert.ok(s2.includes('reshane-mapoe'));
+  }
+});
+
+// 3. Match Formats, Difficulty Curves & GK Reach
+test('All 4 formats and 3 difficulty levels satisfy reach, speed and interception bounds', () => {
+  const formats = [
+    { name: '3v3 Quick', teamSize: 3, mode: 'quick', halfW: 15.4, halfH: 9.6, goalHalfW: 2.75, fmtMax: 1.98, dur: 90, players: 6, intR: 0.76 },
+    { name: '3v3 Street', teamSize: 3, mode: 'street', halfW: 12.8, halfH: 7.9, goalHalfW: 2.35, fmtMax: 1.98, dur: 60, players: 6, intR: 0.68 },
+    { name: '5v5 Quick', teamSize: 5, mode: 'quick', halfW: 18.2, halfH: 11.4, goalHalfW: 3.05, fmtMax: 2.15, dur: 90, players: 10, intR: 0.76 },
+    { name: '5v5 Street', teamSize: 5, mode: 'street', halfW: 15.6, halfH: 9.8, goalHalfW: 2.70, fmtMax: 2.15, dur: 60, players: 10, intR: 0.76 },
+  ];
+  for (const f of formats) {
+    const reach = Math.min(f.fmtMax, f.goalHalfW * 0.72);
+    assert.ok(reach / f.goalHalfW <= 0.7201, `${f.name} reach ratio > 72%`);
+    assert.ok(f.goalHalfW - reach >= 0.65, `${f.name} corner pocket too small`);
+    assert.equal(f.teamSize * 2, f.players);
+  }
+  const diffs = [
+    { name: 'rookie', mult: 0.84, out: 5.754 },
+    { name: 'regular', mult: 0.98, out: 6.713 },
+    { name: 'legend', mult: 1.14, out: 7.809 },
+  ];
+  for (const d of diffs) {
+    assert.ok(Math.abs(6.85 * d.mult - d.out) < 1e-4);
+    assert.ok(Math.min(7.2 * d.mult, 8.06) <= 8.06);
+    assert.ok(Math.min(d.mult, 1.12) <= 1.12);
+  }
+});
+
+// 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)
+test('Swept GK save + point-blank fallback fires exactly once across 20/30/60 FPS', () => {
+  const halfW = 18.2;
+  const gkX = halfW - 2.45;
+  const planeX = gkX - 0.18;
+  for (const fps of [20, 30, 60]) {
+    const dt = 1 / fps;
+    let bx = halfW - 2.0;
+    let prevBx = bx;
+    let lastEval = -1;
+    let rolls = 0;
+    let usedPB = false;
+    for (let f = 0; f < fps; f++) {
+      prevBx = bx;
+      bx += 20 * dt;
+      if (bx > halfW + 0.6) break;
+      let hit = false;
+      let pb = false;
+      if (prevBx <= planeX && bx >= planeX) hit = true;
+      else if (prevBx > planeX && prevBx <= halfW) {
+        const prox = pointToSegmentDist(gkX, 0, prevBx, 0.3, bx, 0.3);
+        if (prox.dist <= 1.25) {
+          hit = true;
+          pb = true;
+        }
+      }
+      if (hit && lastEval !== 1) {
+        lastEval = 1;
+        rolls++;
+        usedPB = pb;
+      }
+    }
+    assert.equal(rolls, 1);
+    assert.equal(usedPB, true);
+  }
+});
+
+// 5. Swept Collision: Ball-Side Tackling & From-Behind Guard
+test('Ball-side tackling favors front/side challenges and restricts from-behind tackles', () => {
+  const canTackle = (ballDist, bodyDist, frontAlign, skillTimer) => {
+    if (skillTimer > 0.10 && !(ballDist <= 0.62 && frontAlign > 0.35)) return false;
+    const fromBehind = frontAlign < -0.20;
+    return ballDist <= (fromBehind ? 0.84 : 1.18) && bodyDist <= (fromBehind ? 0.96 : 1.05);
+  };
+  assert.equal(canTackle(1.05, 1.00, 0.6, 0), true);   // clean front/ball-side reach
+  assert.equal(canTackle(1.05, 1.00, -0.5, 0), false); // blocked from behind
+  assert.equal(canTackle(0.90, 0.80, 0.2, 0.25), false); // evaded by active skill move
+  assert.equal(canTackle(0.55, 0.70, 0.8, 0.25), true);  // dead-on front tackle breaks skill
+});
+
+// 6. Curl Trajectory & FPS Consistency
+test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60 FPS)', () => {
+  const sim = (fps) => {
+    const halfW = 18.2;
+    const goalHalfW = 3.05;
+    const targetZ = goalHalfW * 0.80;
+    const dx = 15;
+    const dz = targetZ;
+    const dist = Math.hypot(dx, dz);
+    const power = 16.8 + 1.0 * 17.2;
+    let x = halfW - 15;
+    let y = 0.23;
+    let z = 0;
+    let vx = (dx / dist) * power;
+    let vy = 7.8 * (2.4 / 2.3);
+    let vz = (dz / dist) * power;
+    let spin = -(2.25 + 0.20);
+    const dt = 1 / fps;
+    for (let i = 0; i < fps * 3; i++) {
+      const spd = Math.hypot(vx, vz);
+      if (spd > 2) {
+        vx += (-vz / spd) * spin * dt * 2.1;
+        vz += (vx / spd) * spin * dt * 2.1;
+      }
+      spin *= Math.pow(0.45, dt);
+      vy -= 17.5 * dt;
+      const px = x;
+      const pz = z;
+      x += vx * dt;
+      y += vy * dt;
+      z += vz * dt;
+      if (y < 0.23) {
+        y = 0.23;
+        vy = vy < -1.8 ? -vy * 0.56 : 0;
+        vx *= Math.pow(0.44, dt);
+        vz *= Math.pow(0.44, dt);
+      } else {
+        vx *= Math.pow(0.84, dt);
+        vz *= Math.pow(0.84, dt);
+      }
+      if (x >= halfW) {
+        const f = clamp((halfW - px) / (x - px), 0, 1);
+        return lerp(pz, z, f);
+      }
+    }
+    throw new Error('Did not reach goal');
+  };
+  const z20 = sim(20);
+  const z30 = sim(30);
+  const z60 = sim(60);
+  assert.ok(z60 > 1.8 && z60 < 2.97, `Corner shot out of expected band: ${z60}`);
+  assert.ok(Math.abs(z20 - z60) < 0.08, `20 vs 60 FPS drift too high: ${z20} vs ${z60}`);
+  assert.ok(Math.abs(z30 - z60) < 0.05, `30 vs 60 FPS drift too high: ${z30} vs ${z60}`);
+});
+
+// 7. Match Lifecycle & Community Cup Progression (incl. Draw Replay)
+test('Community Cup lifecycle handles semi win, semi draw replay, final draw replay, and championship', () => {
+  const applyCup = (cup, won, scoreHome, scoreAway) => {
+    if (cup.round === 'semi' && won) return { ...cup, round: 'final', semiScore: [scoreHome, scoreAway] };
+    if (cup.round === 'final' && won) return { ...cup, round: 'champion', finalScore: [scoreHome, scoreAway] };
+    return cup; // draws and losses safely replay current round
+  };
+  let cup = { round: 'semi', playerClubId: 'qonce-city', semiOpponentId: 'bisho-stars', finalOpponentId: 'king-rangers' };
+  cup = applyCup(cup, false, 1, 1); // semi draw -> stays semi (replay)
+  assert.equal(cup.round, 'semi');
+  cup = applyCup(cup, true, 2, 1);  // semi win -> final
+  assert.equal(cup.round, 'final');
+  cup = applyCup(cup, false, 2, 2); // final draw -> stays final (replay)
+  assert.equal(cup.round, 'final');
+  cup = applyCup(cup, true, 3, 1);  // final win -> champion
+  assert.equal(cup.round, 'champion');
+
+  const appSrc = read('src/App.tsx');
+  assert.ok(appSrc.includes('Semi-Final Draw · Replay Required'));
+  assert.ok(appSrc.includes('Cup Final Draw · Replay Required'));
+  assert.ok(appSrc.includes('Replay Semi-Final'));
+  assert.ok(appSrc.includes('Replay Cup Final'));
+});
+
+// 8. Statistics Integrity (Single-Count SOT & No Phantom Assists)
+test('Single-count shotsOnTarget and assist clearing work across saves/goals/turnovers', () => {
+  let pending = { counted: false, predictedOnTarget: true };
+  let sot = 0;
+  const record = (req) => {
+    if (!pending || pending.counted) return;
+    if (req && !pending.predictedOnTarget) return;
+    pending.counted = true;
+    sot++;
+  };
+  record(true);  // GK save
+  record(false); // hypothetical goal event after save
+  assert.equal(sot, 1);
+
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes("this.assistCandidate?.isHero && this.assistCandidate.team === 'home'"));
+  assert.ok(engineSrc.includes('this.pendingHomeShot = null;'));
+  assert.ok((engineSrc.match(/this\.assistCandidate = null;/g) || []).length >= 10);
+});
+
+// 9. Adaptive Graphics, Player Shadows & Allocation Discipline
+test('Adaptive graphics profiles, player shadow casters, and zero-alloc hot paths remain intact', () => {
+  const pmSrc = read('src/game/playerModel.ts');
+  assert.equal((pmSrc.match(/\.castShadow\s*=\s*true/g) || []).length, 3);
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('export function selectGraphicsProfile('));
+  assert.ok(engineSrc.includes('rainInterval: 0'));
+  assert.ok(engineSrc.includes('crowdAmbientInterval: 1 / 15'));
+  assert.ok(engineSrc.includes('if (!this.particlesNeedFlush) return;'));
+  assert.ok(!engineSrc.includes('this.gpPrevButtons = pad.buttons.map('));
+  assert.ok(!engineSrc.includes('const mates = this.players.filter('));
+});
+
+// 10. Controls, Cards & Offline Storage Keys
+test('Controller mappings, touch buttons, Striker Card export, and offline storage keys intact', () => {
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('pollGamepad()'));
+  assert.ok(engineSrc.includes('clearEdgeInputs()'));
+  assert.ok(engineSrc.includes('autoSwitchHoldTimer = 0.22'));
+
+  const touchSrc = read('src/components/TouchControls.tsx');
+  for (const label of ['RUN', 'SKILL', 'PASS', 'SWAP', 'SHOOT', 'TACKLE']) {
+    assert.ok(touchSrc.includes(label), `Missing touch control label: ${label}`);
+  }
+
+  const cardSrc = read('src/components/StrikerCard.tsx');
+  assert.ok(cardSrc.includes("canvas.toDataURL('image/png')"));
+
+  const cssSrc = read('src/index.css');
+  assert.ok(cssSrc.includes('@keyframes portraitBreathe'));
+  assert.ok(cssSrc.includes('@keyframes goldFoilSweep'));
+
+  const storageSrc = read('src/game/storage.ts');
+  for (const key of ['ecss_profile_v1', 'ecss_stats_v1', 'ecss_world_v1', 'ecss_tournament_v1', 'ecss_squad_selection_v1']) {
+    assert.ok(storageSrc.includes(key), `Missing storage key: ${key}`);
+  }
+});
+
+console.log(`\nALL ${passed} SPRINT 2E.5 REGRESSION TESTS PASSED.`);

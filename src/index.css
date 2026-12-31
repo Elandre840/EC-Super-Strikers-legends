@@ -135,3 +135,122 @@
 .animate-commentary {
   animation: commentarySlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* Living football card animations (GPU transform/opacity only, 100% offline) */
+@keyframes portraitBreathe {
+  0%,
+  100% {
+    transform: scale(1.01) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.055) translate3d(0, -1.2%, 0);
+  }
+}
+
+@keyframes portraitBreatheSubtle {
+  0%,
+  100% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.038) translate3d(0, -0.8%, 0);
+  }
+}
+
+@keyframes goldFoilSweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.75;
+  }
+  36% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes stadiumGlowPulse {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes cardFloatIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.portrait-alive {
+  animation: portraitBreathe 7.5s ease-in-out infinite;
+  transform-origin: center 22%;
+  will-change: transform;
+}
+
+.portrait-alive-subtle {
+  animation: portraitBreatheSubtle 9s ease-in-out infinite;
+  transform-origin: center 20%;
+  will-change: transform;
+}
+
+.card-foil-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.card-foil-sweep::after {
+  content: '';
+  position: absolute;
+  inset: -12% auto -12% 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 224, 138, 0) 0%,
+    rgba(255, 224, 138, 0.16) 45%,
+    rgba(255, 245, 210, 0.34) 50%,
+    rgba(242, 183, 44, 0.12) 55%,
+    rgba(242, 183, 44, 0) 100%
+  );
+  animation: goldFoilSweep 6.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation-delay: var(--foil-delay, 0s);
+  will-change: transform, opacity;
+  z-index: 2;
+}
+
+.card-stadium-glow {
+  animation: stadiumGlowPulse 4.8s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+.card-enter {
+  animation: cardFloatIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portrait-alive,
+  .portrait-alive-subtle,
+  .card-stadium-glow,
+  .card-enter,
+  .card-foil-sweep::after {
+    animation: none !important;
+  }
+}
+
