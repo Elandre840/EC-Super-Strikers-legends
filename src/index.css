@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #090b0f;
+  --surface-charcoal: #12151c;
+  --surface-elevated: #191d27;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --accent-gold: #f2b72c;
+  --accent-gold-hover: #ffca47;
+  --accent-amber-soft: rgba(242, 183, 44, 0.14);
+  --text-primary: #f6f4ee;
+  --text-secondary: #a8adba;
+  --text-muted: #707787;
+  --pitch-emerald: #1f6e3c;
+  --danger-red: #e05252;
+  --success-green: #2eb872;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-obsidian);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.gold-gradient-text {
+  background: linear-gradient(135deg, #ffe08a 0%, #f2b72c 48%, #c98c14 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.gold-button {
+  background: linear-gradient(135deg, #f7c948 0%, #e5a51b 100%);
+  color: #0b0c0e;
+  box-shadow: 0 8px 24px rgba(242, 183, 44, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease;
+}
+
+.gold-button:hover {
+  filter: brightness(1.06);
+}
+
+.gold-button:active {
+  transform: scale(0.98);
+}
+
+.hairline-panel {
+  background: var(--surface-charcoal);
+  border: 1px solid var(--border-hairline);
+}
+
+.touch-none-select {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0c10;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(242, 183, 44, 0.28);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(242, 183, 44, 0.48);
+}
+
+@keyframes goalBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -40%) scale(0.86);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -56%) scale(0.96);
+  }
+}
+
+.animate-goal-banner {
+  animation: goalBannerIn 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes commentarySlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-commentary {
+  animation: commentarySlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

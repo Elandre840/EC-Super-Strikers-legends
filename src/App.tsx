@@ -1,0 +1,1111 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  Gamepad2,
+  Pause,
+  Play,
+  RotateCcw,
+  Shield,
+  Trophy,
+  User,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  CareerStats,
+  Club,
+  CommentaryLine,
+  Difficulty,
+  GameMode,
+  HometownWorld,
+  LiveHUDState,
+  MatchSummary,
+  PlayerProfile,
+  RANK_LADDER,
+  ScoutingReport,
+  TournamentState,
+  getRankForRespect,
+} from './types';
+import {
+  loadProfile,
+  loadScoutReport,
+  loadStats,
+  loadTournament,
+  loadWorld,
+  saveProfile,
+  saveScoutReport,
+  saveStats,
+  saveTournament,
+  saveWorld,
+} from './game/storage';
+import { StreetFootballEngine } from './game/engine';
+import { ClubBadge } from './components/ClubBadge';
+import { StrikerCard } from './components/StrikerCard';
+import { PlayerBuilderPanel } from './components/PlayerBuilderPanel';
+import { TouchControls } from './components/TouchControls';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineBanner } from './components/OfflineBanner';
+
+type HubTab = 'play' | 'world' | 'card' | 'ranks';
+
+const INITIAL_HUD: LiveHUDState = {
+  phase: 'attract',
+  scoreHome: 0,
+  scoreAway: 0,
+  timeRemaining: 90,
+  matchDuration: 90,
+  stamina: 100,
+  shotCharge: 0,
+  skillCooldown: 0,
+  hasBall: false,
+  canSwitch: false,
+  goalScorer: '',
+  goalTeam: null,
+  goalDetail: '',
+  trickStreak: 0,
+  muted: false,
+  paused: false,
+};
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<StreetFootballEngine | null>(null);
+
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
+  const [stats, setStats] = useState<CareerStats>(() => loadStats());
+  const [world, setWorld] = useState<HometownWorld>(() => loadWorld());
+  const [scoutReport, setScoutReport] = useState<ScoutingReport | null>(() => loadScoutReport());
+  const [tournament, setTournament] = useState<TournamentState | null>(() => loadTournament());
+
+  const [activeTab, setActiveTab] = useState<HubTab>('play');
+  const [inMatchView, setInMatchView] = useState(false);
+  const [mode, setMode] = useState<GameMode>('quick');
+  const [difficulty, setDifficulty] = useState<Difficulty>('regular');
+  const [selectedOpponentId, setSelectedOpponentId] = useState<string>(() => {
+    const w = loadWorld();
+    const p = loadProfile();
+    return w.clubs.find((c) => c.id !== p.favoriteClubId)?.id || w.clubs[1]?.id || w.clubs[0].id;
+  });
+
+  const [hud, setHud] = useState<LiveHUDState>(INITIAL_HUD);
+  const [summary, setSummary] = useState<MatchSummary | null>(null);
+  const [commentary, setCommentary] = useState<CommentaryLine | null>(null);
+  const [commentaryEnabled, setCommentaryEnabled] = useState(true);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [showTouchPad, setShowTouchPad] = useState(false);
+  const commentarySeqRef = useRef(0);
+  const lastCommentaryAtRef = useRef(0);
+  const commentaryPausedUntilRef = useRef(0);
+
+  // Derived active clubs
+  const homeClub: Club = useMemo(() => {
+    return world.clubs.find((c) => c.id === profile.favoriteClubId) || world.clubs[0];
+  }, [world, profile.favoriteClubId]);
+
+  const awayClub: Club = useMemo(() => {
+    if (mode === 'tournament' && tournament && tournament.round !== 'champion') {
+      const id = tournament.round === 'semi' ? tournament.semiOpponentId : tournament.finalOpponentId;
+      const found = world.clubs.find((c) => c.id === id);
+      if (found) return found;
+    }
+    const found = world.clubs.find((c) => c.id === selectedOpponentId && c.id !== homeClub.id);
+    return found || world.clubs.find((c) => c.id !== homeClub.id) || world.clubs[0];
+  }, [world, selectedOpponentId, homeClub.id, mode, tournament]);
+
+  const rankInfo = useMemo(() => getRankForRespect(stats.respect), [stats.respect]);
+
+  // Keep refs updated for engine callbacks without re-mounting WebGL!
+  const latestRef = useRef({ profile, world, homeClub, awayClub, commentaryEnabled, mode, tournament });
+  useEffect(() => {
+    latestRef.current = { profile, world, homeClub, awayClub, commentaryEnabled, mode, tournament };
+  }, [profile, world, homeClub, awayClub, commentaryEnabled, mode, tournament]);
+
+  const requestAICommentary = useCallback(
+    async (evt: {
+      eventType: string;
+      playerName: string;
+      detail?: string;
+      scoreHome: number;
+      scoreAway: number;
+      minute: number;
+    }) => {
+      const ctx = latestRef.current;
+      if (!ctx.commentaryEnabled) return;
+      if (evt.eventType === 'goal') {
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([40, 30, 80]);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      // Skip live AI network calls completely when offline
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      // Only request live AI commentary on high-impact moments to stay well within API quotas
+      const isMajor = evt.eventType === 'goal' || evt.eventType === 'kickoff' || evt.eventType === 'fulltime';
+      if (!isMajor) return;
+
+      const now = Date.now();
+      if (now < commentaryPausedUntilRef.current) return;
+      if (evt.eventType !== 'goal' && evt.eventType !== 'fulltime' && now - lastCommentaryAtRef.current < 12000) {
+        return;
+      }
+
+      lastCommentaryAtRef.current = now;
+      const seq = ++commentarySeqRef.current;
+      try {
+        const res = await fetch('/api/commentary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventType: evt.eventType,
+            playerName: evt.playerName,
+            nickname: ctx.profile.nickname,
+            playerTeam: ctx.homeClub.name,
+            opponentTeam: ctx.awayClub.name,
+            scoreHome: evt.scoreHome,
+            scoreAway: evt.scoreAway,
+            town: ctx.world.town,
+            language: ctx.profile.commentaryLang,
+            minute: evt.minute,
+            detail: evt.detail,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (res.status === 429) {
+            const waitSec = Math.max(60, Number(data?.retryAfterSec) || 300);
+            commentaryPausedUntilRef.current = Date.now() + waitSec * 1000;
+          }
+          throw new Error(data?.error || 'Commentary unavailable');
+        }
+        if (seq === commentarySeqRef.current && data?.line) {
+          setAiError(null);
+          setCommentary({
+            id: seq,
+            line: data.line,
+            crowdTag: data.crowdTag || 'Stadium Roars',
+            hypeLevel: data.hypeLevel || 90,
+            minute: evt.minute,
+            isAI: true,
+          });
+        }
+      } catch (err) {
+        if (seq === commentarySeqRef.current) {
+          setAiError(err instanceof Error ? err.message : 'Live commentary unavailable');
+        }
+      }
+    },
+    [],
+  );
+
+  const handleMatchEnd = useCallback((result: MatchSummary) => {
+    setSummary(result);
+    setStats((prev) => {
+      const nextStreak = result.won ? prev.currentStreak + 1 : 0;
+      const updated: CareerStats = {
+        respect: prev.respect + result.respectEarned,
+        matches: prev.matches + 1,
+        wins: prev.wins + (result.won ? 1 : 0),
+        draws: prev.draws + (result.draw ? 1 : 0),
+        losses: prev.losses + (!result.won && !result.draw ? 1 : 0),
+        goals: prev.goals + result.playerGoals,
+        assists: prev.assists + result.playerAssists,
+        tricks: prev.tricks + result.playerTricks,
+        tackles: prev.tackles + result.playerTackles,
+        trophies: prev.trophies + (result.wonCup ? 1 : 0),
+        rivalryWins: prev.rivalryWins + (result.won ? 1 : 0),
+        potm: prev.potm + (result.won && result.playerGoals >= 1 ? 1 : 0),
+        currentStreak: nextStreak,
+        bestStreak: Math.max(prev.bestStreak, nextStreak),
+      };
+      saveStats(updated);
+      return updated;
+    });
+
+    // Update tournament bracket if playing Community Cup
+    const curMode = latestRef.current.mode;
+    const curCup = latestRef.current.tournament;
+    if (curMode === 'tournament' && curCup) {
+      if (curCup.round === 'semi' && result.won) {
+        const nextCup: TournamentState = {
+          ...curCup,
+          round: 'final',
+          semiScore: [result.scoreHome, result.scoreAway],
+        };
+        setTournament(nextCup);
+        saveTournament(nextCup);
+      } else if (curCup.round === 'final' && result.won) {
+        const nextCup: TournamentState = {
+          ...curCup,
+          round: 'champion',
+          finalScore: [result.scoreHome, result.scoreAway],
+        };
+        setTournament(nextCup);
+        saveTournament(nextCup);
+      }
+    }
+  }, []);
+
+  // Mount Three.js engine once
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+    const engine = new StreetFootballEngine(
+      mount,
+      {
+        mode,
+        difficulty,
+        homeClub,
+        awayClub,
+        profile,
+        world,
+      },
+      {
+        onHUDUpdate: (nextHud) => setHud(nextHud),
+        onCommentaryEvent: requestAICommentary,
+        onMatchEnd: handleMatchEnd,
+      },
+    );
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // Intentionally mounted once for stable WebGL lifecycle
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persistence helpers
+  const handleSaveProfile = (next: PlayerProfile) => {
+    setProfile(next);
+    saveProfile(next);
+  };
+
+  const handleSaveWorld = (next: HometownWorld) => {
+    setWorld(next);
+    saveWorld(next);
+    const nextOpp = next.clubs.find((c) => c.id !== next.clubs[0]?.id) || next.clubs[0];
+    if (nextOpp) setSelectedOpponentId(nextOpp.id);
+    setTournament(null);
+    saveTournament(null);
+  };
+
+  const handleSaveScout = (report: ScoutingReport) => {
+    setScoutReport(report);
+    saveScoutReport(report);
+  };
+
+  const ensureTournamentBracket = (): TournamentState => {
+    if (tournament && tournament.round !== 'champion' && tournament.playerClubId === homeClub.id) {
+      return tournament;
+    }
+    const others = world.clubs.filter((c) => c.id !== homeClub.id);
+    const semiOpp = others[0] || homeClub;
+    const finalOpp = others[1] || others[0] || homeClub;
+    const created: TournamentState = {
+      round: 'semi',
+      playerClubId: homeClub.id,
+      semiOpponentId: semiOpp.id,
+      finalOpponentId: finalOpp.id,
+    };
+    setTournament(created);
+    saveTournament(created);
+    return created;
+  };
+
+  const handleKickOff = (overrideMode?: GameMode) => {
+    const activeMode = overrideMode || mode;
+    if (overrideMode) setMode(overrideMode);
+    let opp = awayClub;
+    let isCupFinal = false;
+
+    if (activeMode === 'tournament') {
+      const bracket = ensureTournamentBracket();
+      const targetId = bracket.round === 'final' ? bracket.finalOpponentId : bracket.semiOpponentId;
+      opp = world.clubs.find((c) => c.id === targetId) || awayClub;
+      isCupFinal = bracket.round === 'final';
+    }
+
+    setSummary(null);
+    setCommentary(null);
+    setAiError(null);
+    setInMatchView(true);
+    engineRef.current?.startMatch({
+      mode: activeMode,
+      difficulty,
+      homeClub,
+      awayClub: opp,
+      profile,
+      world,
+      isTournamentFinal: isCupFinal,
+    });
+  };
+
+  const handleExitToHub = () => {
+    setInMatchView(false);
+    setSummary(null);
+    engineRef.current?.returnToAttract();
+  };
+
+  const handleResetCup = () => {
+    setTournament(null);
+    saveTournament(null);
+    setTimeout(() => {
+      const others = world.clubs.filter((c) => c.id !== homeClub.id);
+      const created: TournamentState = {
+        round: 'semi',
+        playerClubId: homeClub.id,
+        semiOpponentId: (others[0] || homeClub).id,
+        finalOpponentId: (others[1] || others[0] || homeClub).id,
+      };
+      setTournament(created);
+      saveTournament(created);
+    }, 0);
+  };
+
+  const toggleMute = () => {
+    engineRef.current?.setMuted(!hud.muted);
+  };
+
+  const togglePause = () => {
+    engineRef.current?.togglePause();
+  };
+
+  return (
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#090b0f] text-[#f6f4ee]">
+      {/* Dedicated WebGL Mount Container (never unmounts!) */}
+      <div ref={canvasMountRef} className="absolute inset-0 z-0" />
+
+      {/* Subtle directional scrim ONLY in Hub mode for crisp text contrast */}
+      {!inMatchView && (
+        <div
+          className={`pointer-events-none absolute inset-0 z-10 transition-colors duration-300 ${
+            activeTab === 'play'
+              ? 'bg-gradient-to-r from-[#090b0f]/92 via-[#090b0f]/58 to-[#090b0f]/25'
+              : 'bg-[#090b0f]/86'
+          }`}
+        />
+      )}
+
+      {/* =======================================================
+          HUB MODE (Top Bar + Active Section)
+         ======================================================= */}
+      {!inMatchView && (
+        <div className="relative z-20 flex flex-col h-full">
+          {/* Strict 3-Zone Top Bar Contract */}
+          <header className="flex items-center justify-between gap-4 md:gap-8 px-5 md:px-10 h-14 md:h-16 pt-safe border-b border-white/10 bg-[#090b0f]/82 shrink-0">
+            {/* Zone 1: Single-line Brand Wordmark */}
+            <button
+              onClick={() => setActiveTab('play')}
+              className="font-display font-extrabold text-xl md:text-2xl tracking-wide text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              EC <span className="gold-gradient-text">Super Strikers</span>
+            </button>
+
+            {/* Zone 2: Clean single-line nav links (desktop/tablet) */}
+            <nav className="hidden sm:flex items-center gap-7 text-sm font-medium">
+              {(
+                [
+                  ['play', 'Play'],
+                  ['world', 'World'],
+                  ['card', 'Striker Card'],
+                  ['ranks', 'Ranks'],
+                ] as Array<[HubTab, string]>
+              ).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === tab
+                      ? 'border-[#f2b72c] text-white'
+                      : 'border-transparent text-[#a8adba] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Zone 3: Single Primary Action */}
+            <button
+              onClick={() => handleKickOff()}
+              className="gold-button min-h-[40px] px-4 md:px-5 py-2 rounded-lg text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Kick Off
+            </button>
+          </header>
+
+          {/* Main Hub Body (extra bottom padding on mobile for thumb tab bar) */}
+          <main className="flex-1 overflow-y-auto px-5 md:px-10 py-6 md:py-10 pb-24 sm:pb-10">
+            {activeTab === 'play' && (
+              <div className="max-w-6xl mx-auto h-full flex flex-col justify-center">
+                <div className="max-w-2xl space-y-5">
+                  <OfflineBanner />
+                  <div className="space-y-3">
+                    <p className="text-xs font-semibold text-[#f2b72c] tracking-wide">
+                      {world.stadiumName} · {world.town}, {world.province}
+                    </p>
+                    <h1
+                      className="font-display font-extrabold text-white leading-[0.95] tracking-tight"
+                      style={{ fontSize: 'clamp(2.8rem, 6vw, 4.9rem)', textWrap: 'balance' }}
+                    >
+                      Play As Yourself.{' '}
+                      <span className="gold-gradient-text">Play For Your Town.</span>
+                    </h1>
+                    <p className="text-base text-[#c3c8d4] max-w-xl leading-relaxed">
+                      Fast 3v3 street football under the floodlights with real ball curve physics, wall rebounds, multilingual AI commentary, and Respect that can only be earned on the pitch.
+                    </p>
+                  </div>
+
+                  {/* Mode Segmented Selector */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
+                    {(
+                      [
+                        ['quick', 'Quick Match', '3v3 · 90s Floodlit'],
+                        ['street', 'Street Kings', 'Cage Walls · +50% Respect'],
+                        ['tournament', 'Community Cup', 'Semi → Final Bracket'],
+                      ] as Array<[GameMode, string, string]>
+                    ).map(([m, title, sub]) => (
+                      <button
+                        key={m}
+                        onClick={() => setMode(m)}
+                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          mode === m
+                            ? 'bg-[#f2b72c]/16 border-[#f2b72c] text-white'
+                            : 'bg-[#12151c]/88 border-white/12 text-[#a8adba] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="font-display font-bold text-lg leading-tight text-white">
+                          {title}
+                        </div>
+                        <div className="text-[11px] text-[#a8adba] mt-1">{sub}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Matchup Strip */}
+                  <div className="bg-[#12151c]/90 border border-white/12 rounded-xl p-4 max-w-xl space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ClubBadge
+                          shortName={homeClub.shortName}
+                          primaryHex={homeClub.primaryHex}
+                          secondaryHex={homeClub.secondaryHex}
+                          size={44}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[#707787]">Your Club</div>
+                          <div className="font-display font-bold text-lg text-white truncate">
+                            {homeClub.name}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="font-display font-extrabold text-lg text-[#f2b72c] shrink-0">
+                        VS
+                      </div>
+
+                      <div className="flex items-center gap-3 min-w-0 justify-end text-right">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[#707787]">
+                            {mode === 'tournament'
+                              ? tournament?.round === 'final'
+                                ? 'Cup Final'
+                                : 'Semi-Final'
+                              : 'Opponent'}
+                          </div>
+                          {mode === 'tournament' ? (
+                            <div className="font-display font-bold text-lg text-white truncate">
+                              {awayClub.name}
+                            </div>
+                          ) : (
+                            <select
+                              value={awayClub.id}
+                              onChange={(e) => setSelectedOpponentId(e.target.value)}
+                              className="bg-transparent font-display font-bold text-lg text-white focus:outline-none cursor-pointer text-right"
+                            >
+                              {world.clubs
+                                .filter((c) => c.id !== homeClub.id)
+                                .map((c) => (
+                                  <option key={c.id} value={c.id} className="bg-[#12151c] text-white">
+                                    {c.name}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+                        </div>
+                        <ClubBadge
+                          shortName={awayClub.shortName}
+                          primaryHex={awayClub.primaryHex}
+                          secondaryHex={awayClub.secondaryHex}
+                          size={44}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Difficulty & Commentary quick toggles */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10 text-xs">
+                      <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a0d12]">
+                        {(['rookie', 'regular', 'legend'] as Difficulty[]).map((d) => (
+                          <button
+                            key={d}
+                            onClick={() => setDifficulty(d)}
+                            className={`px-3 py-1 rounded-md capitalize font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                              difficulty === d
+                                ? 'bg-[#f2b72c] text-[#090b0f]'
+                                : 'text-[#a8adba] hover:text-white'
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        onClick={() => setCommentaryEnabled((v) => !v)}
+                        className={`text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          commentaryEnabled ? 'text-[#f2b72c]' : 'text-[#707787]'
+                        }`}
+                      >
+                        AI Commentary: {commentaryEnabled ? profile.commentaryLang : 'Off'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Primary CTA + Install App + Quick Career Summary */}
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-1">
+                    <button
+                      onClick={() => handleKickOff()}
+                      className="gold-button min-h-[48px] px-8 py-3.5 rounded-xl font-display font-extrabold text-xl tracking-wide flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Play className="w-5 h-5 fill-current" />
+                      Play Match
+                    </button>
+                    <PWAInstallButton />
+                  </div>
+
+                  <div className="flex items-center gap-5 text-xs pt-1">
+                      <div>
+                        <div className="text-[#707787]">Striker Rank</div>
+                        <div className="text-white font-semibold mt-0.5">{rankInfo.current.title}</div>
+                      </div>
+                      <div className="h-7 w-px bg-white/12" />
+                      <div>
+                        <div className="text-[#707787]">Respect</div>
+                        <div className="text-[#f2b72c] font-mono-num font-bold mt-0.5">
+                          {stats.respect.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="h-7 w-px bg-white/12" />
+                      <div>
+                        <div className="text-[#707787]">Record</div>
+                        <div className="text-white font-mono-num font-semibold mt-0.5">
+                          {stats.wins}W · {stats.draws}D · {stats.losses}L
+                        </div>
+                      </div>
+                    </div>
+
+                  {mode === 'tournament' && tournament?.round === 'champion' && (
+                    <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#f2b72c]/15 border border-[#f2b72c]/50 text-xs">
+                      <Trophy className="w-4 h-4 text-[#f2b72c]" />
+                      <span className="text-white font-semibold">
+                        You are the reigning {world.town} Community Cup Champion!
+                      </span>
+                      <button
+                        onClick={handleResetCup}
+                        className="text-[#f2b72c] underline font-semibold cursor-pointer"
+                      >
+                        Start New Cup
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'world' && (
+              <PlayerBuilderPanel
+                profile={profile}
+                world={world}
+                onSaveProfile={handleSaveProfile}
+                onSaveWorld={handleSaveWorld}
+              />
+            )}
+
+            {activeTab === 'card' && (
+              <StrikerCard
+                profile={profile}
+                stats={stats}
+                world={world}
+                club={homeClub}
+                scoutReport={scoutReport}
+                onUpdateScoutReport={handleSaveScout}
+              />
+            )}
+
+            {activeTab === 'ranks' && (
+              <div className="max-w-4xl mx-auto space-y-6">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#f2b72c]">From Street Kid to Football Immortal</p>
+                    <h2 className="font-display font-extrabold text-4xl text-white mt-1">
+                      The Respect Ladder
+                    </h2>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs text-[#707787]">Current Respect</div>
+                    <div className="font-display font-extrabold text-3xl gold-gradient-text font-mono-num">
+                      {stats.respect.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="hairline-panel rounded-xl divide-y divide-white/8 overflow-hidden">
+                  {RANK_LADDER.map((tier) => {
+                    const unlocked = stats.respect >= tier.minRespect;
+                    const isCurrent = rankInfo.current.level === tier.level;
+                    return (
+                      <div
+                        key={tier.level}
+                        className={`flex items-center justify-between px-6 py-4 transition-colors ${
+                          isCurrent ? 'bg-[#f2b72c]/12' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-4">
+                          <div
+                            className={`w-9 h-9 rounded-full flex items-center justify-center font-display font-bold text-lg font-mono-num ${
+                              unlocked
+                                ? 'bg-[#f2b72c] text-[#090b0f]'
+                                : 'bg-white/8 text-[#707787]'
+                            }`}
+                          >
+                            {tier.level}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className={`font-display font-bold text-xl ${unlocked ? 'text-white' : 'text-[#707787]'}`}>
+                                {tier.title}
+                              </span>
+                              {isCurrent && (
+                                <span className="text-xs text-[#f2b72c] font-semibold">· Current Rank</span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[#707787]">
+                              Base {tier.ovrBase} OVR Striker Card
+                            </div>
+                          </div>
+                        </div>
+                        <div className="font-mono-num text-sm font-semibold text-[#a8adba]">
+                          {tier.minRespect.toLocaleString()} Respect
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Mobile Fixed Bottom Thumb Navigation Bar */}
+          <nav
+            aria-label="Mobile navigation"
+            className="sm:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#090b0f]/95 border-t border-white/12 grid grid-cols-4 h-16"
+          >
+            {(
+              [
+                ['play', 'Play', Play],
+                ['world', 'World', User],
+                ['card', 'Card', Shield],
+                ['ranks', 'Ranks', Trophy],
+              ] as const
+            ).map(([tab, label, Icon]) => {
+              const active = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors cursor-pointer ${
+                    active ? 'text-[#f2b72c]' : 'text-[#8b92a3]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[11px] font-medium leading-none">{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* =======================================================
+          ACTIVE 3D MATCH HUD (No backdrop-blur over WebGL!)
+         ======================================================= */}
+      {inMatchView && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
+          {/* Top Scoreboard Bar */}
+          <div className="flex items-start justify-between px-4 md:px-6 pt-4">
+            <div className="text-xs text-white/70 hidden sm:block bg-[#090b0f]/80 border border-white/10 px-3 py-1.5 rounded-lg">
+              {mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · {world.town}
+            </div>
+
+            {/* Center Broadcast Scoreboard */}
+            <div className="mx-auto sm:mx-0 flex items-center bg-[#090b0f]/90 border border-white/15 rounded-xl overflow-hidden shadow-xl">
+              <div className="flex items-center gap-2.5 px-3.5 py-2">
+                <span
+                  className="w-2.5 h-6 rounded-sm shrink-0"
+                  style={{ backgroundColor: homeClub.primaryHex }}
+                />
+                <span className="font-display font-bold text-lg tracking-wide text-white">
+                  {homeClub.shortName}
+                </span>
+              </div>
+
+              <div className="px-4 py-1.5 bg-[#151923] flex items-center gap-2.5 border-x border-white/10">
+                <span className="font-display font-extrabold text-2xl text-[#ffe08a] font-mono-num leading-none">
+                  {hud.scoreHome}
+                </span>
+                <span className="text-white/35 text-sm">–</span>
+                <span className="font-display font-extrabold text-2xl text-white font-mono-num leading-none">
+                  {hud.scoreAway}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2.5 px-3.5 py-2">
+                <span className="font-display font-bold text-lg tracking-wide text-white">
+                  {awayClub.shortName}
+                </span>
+                <span
+                  className="w-2.5 h-6 rounded-sm shrink-0"
+                  style={{ backgroundColor: awayClub.primaryHex }}
+                />
+              </div>
+
+              <div className="px-3 py-2 border-l border-white/10 bg-[#0d1017] font-mono-num text-sm font-bold text-white/90 min-w-[64px] text-center">
+                {formatClock(hud.timeRemaining)}
+              </div>
+            </div>
+
+            {/* Right Controls */}
+            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+              <div className="hidden sm:block">
+                <OfflineBanner compact />
+              </div>
+              <button
+                onClick={() => setShowTouchPad((v) => !v)}
+                aria-label="Toggle touch controls"
+                title="Toggle on-screen mobile controls"
+                className={`hidden lg:flex w-10 h-10 rounded-lg border items-center justify-center cursor-pointer ${
+                  showTouchPad
+                    ? 'bg-[#f2b72c]/20 border-[#f2b72c] text-[#ffe08a]'
+                    : 'bg-[#090b0f]/82 border-white/15 text-white/85 hover:text-white'
+                }`}
+              >
+                <Gamepad2 className="w-4 h-4" />
+              </button>
+              <button
+                onClick={toggleMute}
+                aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+                className="w-10 h-10 min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] rounded-lg bg-[#090b0f]/82 border border-white/15 flex items-center justify-center text-white/85 hover:text-white cursor-pointer"
+              >
+                {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={togglePause}
+                aria-label={hud.paused ? 'Resume match' : 'Pause match'}
+                className="w-10 h-10 min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] rounded-lg bg-[#090b0f]/82 border border-white/15 flex items-center justify-center text-white/85 hover:text-white cursor-pointer"
+              >
+                {hud.paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={handleExitToHub}
+                aria-label="Exit to hub"
+                className="w-10 h-10 min-w-[44px] min-h-[44px] lg:min-w-[40px] lg:min-h-[40px] rounded-lg bg-[#090b0f]/82 border border-white/15 flex items-center justify-center text-white/85 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Center Goal Celebration Banner */}
+          {hud.phase === 'goal' && (
+            <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center animate-goal-banner">
+              <div className="font-display font-extrabold text-7xl md:text-8xl tracking-tight gold-gradient-text drop-shadow-2xl leading-none">
+                {hud.goalTeam === 'home' ? 'GOAL!' : 'CONCEDED'}
+              </div>
+              <div className="mt-2 inline-block px-5 py-1.5 rounded-lg bg-[#090b0f]/90 border border-[#f2b72c]/50 text-white font-display font-bold text-2xl tracking-wide">
+                {hud.goalScorer} · {hud.goalDetail}
+              </div>
+            </div>
+          )}
+
+          {/* Kickoff Indicator */}
+          {hud.phase === 'kickoff' && !hud.paused && (
+            <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
+              <div className="font-display font-extrabold text-6xl text-white tracking-wider drop-shadow-xl">
+                KICK OFF
+              </div>
+              <div className="text-xs text-[#f2b72c] font-semibold mt-1">
+                Attack right → · Score under the floodlights
+              </div>
+            </div>
+          )}
+
+          {/* Bottom AI Commentary & Controls Strip */}
+          <div className="px-4 md:px-6 pb-4 flex flex-col items-center gap-2">
+            {/* Live AI Commentary Ribbon */}
+            {commentary && hud.phase !== 'fulltime' && (
+              <div
+                key={commentary.id}
+                className="animate-commentary max-w-2xl w-full bg-[#090b0f]/90 border border-[#f2b72c]/35 rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-lg"
+              >
+                <span className="font-mono-num text-xs font-bold text-[#f2b72c] shrink-0">
+                  {commentary.minute}&rsquo;
+                </span>
+                <p className="text-xs sm:text-sm text-white font-medium flex-1 leading-snug">
+                  “{commentary.line}”
+                </p>
+                <span className="hidden sm:inline text-[11px] text-[#a8adba] whitespace-nowrap">
+                  {commentary.crowdTag}
+                </span>
+              </div>
+            )}
+            {aiError && !commentary && hud.phase !== 'fulltime' && (
+              <div className="text-[11px] text-[#f2b72c] bg-[#090b0f]/85 px-3 py-1 rounded border border-white/10">
+                {aiError}
+              </div>
+            )}
+
+            {/* Desktop Stamina + Key Hints Bar */}
+            <div className={`${showTouchPad ? 'hidden' : 'hidden lg:flex'} items-center gap-5 bg-[#090b0f]/86 border border-white/12 rounded-xl px-4 py-2 text-xs`}>
+              <div className="flex items-center gap-2 min-w-[110px]">
+                <span className="text-[#707787] font-medium">Stamina</span>
+                <div className="flex-1 h-2 bg-white/12 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#f2b72c] transition-all duration-100"
+                    style={{ width: `${hud.stamina}%` }}
+                  />
+                </div>
+              </div>
+              <div className="h-4 w-px bg-white/12" />
+              <div className="flex items-center gap-4 text-[#a8adba]">
+                <span><strong className="text-white">WASD</strong> Move</span>
+                <span><strong className="text-white">Space</strong> {hud.hasBall ? 'Shoot (Hold)' : 'Tackle'}</span>
+                <span><strong className="text-white">J</strong> {hud.hasBall ? 'Pass' : 'Switch'}</span>
+                <span><strong className="text-white">L</strong> Skill</span>
+                <span><strong className="text-white">Shift</strong> Sprint</span>
+              </div>
+              {hud.trickStreak > 0 && (
+                <>
+                  <div className="h-4 w-px bg-white/12" />
+                  <span className="text-[#f2b72c] font-bold font-mono-num">
+                    Skill x{hud.trickStreak}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile Touch Controls (auto on mobile/tablet, toggleable on desktop) */}
+          {!hud.paused && hud.phase !== 'fulltime' && (
+            <TouchControls
+              hasBall={hud.hasBall}
+              forceVisible={showTouchPad}
+              onMoveChange={(mx, mz) => {
+                if (engineRef.current) {
+                  engineRef.current.touchInput.moveX = mx;
+                  engineRef.current.touchInput.moveZ = mz;
+                }
+              }}
+              onShootHold={(held) => {
+                if (engineRef.current) {
+                  engineRef.current.touchInput.shootHeld = held;
+                }
+              }}
+              onPass={() => engineRef.current?.triggerTouchAction('pass')}
+              onSkill={() => engineRef.current?.triggerTouchAction('skill')}
+              onSprint={(held) => {
+                if (engineRef.current) {
+                  engineRef.current.touchInput.sprint = held;
+                }
+              }}
+            />
+          )}
+
+          {/* Pause Overlay */}
+          {hud.paused && (
+            <div className="pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/82 flex items-center justify-center p-6">
+              <div className="hairline-panel rounded-2xl p-8 w-full max-w-sm text-center space-y-5">
+                <h2 className="font-display font-extrabold text-4xl text-white">Match Paused</h2>
+                <div className="space-y-2.5">
+                  <button
+                    onClick={togglePause}
+                    className="gold-button w-full py-3 rounded-xl font-bold text-sm cursor-pointer"
+                  >
+                    Resume Match
+                  </button>
+                  <button
+                    onClick={() => handleKickOff()}
+                    className="w-full py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/12 text-white font-semibold text-sm cursor-pointer"
+                  >
+                    Restart Match
+                  </button>
+                  <button
+                    onClick={handleExitToHub}
+                    className="w-full py-3 rounded-xl text-[#a8adba] hover:text-white text-sm font-medium cursor-pointer"
+                  >
+                    Return to Hub
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Full-Time Results Overlay */}
+          {summary && hud.phase === 'fulltime' && (
+            <div className="pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/88 flex items-center justify-center p-4 overflow-y-auto">
+              <div className="hairline-panel rounded-2xl p-6 md:p-8 w-full max-w-lg space-y-6 my-auto">
+                <div className="text-center space-y-2">
+                  <p className="text-xs font-semibold text-[#f2b72c] tracking-wide">
+                    {summary.wonCup
+                      ? 'Community Cup Champions'
+                      : summary.won
+                        ? 'Full-Time Victory'
+                        : summary.draw
+                          ? 'Full-Time Draw'
+                          : 'Full-Time'}
+                  </p>
+                  <div className="flex items-center justify-center gap-6 py-2">
+                    <div className="flex flex-col items-center gap-1.5 w-24">
+                      <ClubBadge
+                        shortName={summary.homeClub.shortName}
+                        primaryHex={summary.homeClub.primaryHex}
+                        secondaryHex={summary.homeClub.secondaryHex}
+                        size={48}
+                      />
+                      <span className="text-xs text-white font-semibold truncate max-w-full">
+                        {summary.homeClub.shortName}
+                      </span>
+                    </div>
+                    <div className="font-display font-extrabold text-6xl text-white font-mono-num leading-none">
+                      <span className="gold-gradient-text">{summary.scoreHome}</span>
+                      <span className="text-white/30 mx-2">-</span>
+                      <span>{summary.scoreAway}</span>
+                    </div>
+                    <div className="flex flex-col items-center gap-1.5 w-24">
+                      <ClubBadge
+                        shortName={summary.awayClub.shortName}
+                        primaryHex={summary.awayClub.primaryHex}
+                        secondaryHex={summary.awayClub.secondaryHex}
+                        size={48}
+                      />
+                      <span className="text-xs text-white font-semibold truncate max-w-full">
+                        {summary.awayClub.shortName}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Match Stats Row */}
+                <div className="grid grid-cols-4 gap-3 py-4 border-y border-white/10 text-center">
+                  <div>
+                    <div className="font-display font-bold text-2xl text-white font-mono-num">
+                      {summary.playerGoals}
+                    </div>
+                    <div className="text-[11px] text-[#707787]">Goals</div>
+                  </div>
+                  <div>
+                    <div className="font-display font-bold text-2xl text-white font-mono-num">
+                      {summary.playerTricks}
+                    </div>
+                    <div className="text-[11px] text-[#707787]">Skills</div>
+                  </div>
+                  <div>
+                    <div className="font-display font-bold text-2xl text-white font-mono-num">
+                      {summary.playerTackles}
+                    </div>
+                    <div className="text-[11px] text-[#707787]">Tackles</div>
+                  </div>
+                  <div>
+                    <div className="font-display font-bold text-2xl text-white font-mono-num">
+                      {summary.possessionPct}%
+                    </div>
+                    <div className="text-[11px] text-[#707787]">Possession</div>
+                  </div>
+                </div>
+
+                {/* Respect Earned Breakdown */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span className="flex items-center gap-1.5 text-[#f2b72c]">
+                      <Award className="w-4 h-4" />
+                      Respect Earned
+                    </span>
+                    <span className="font-mono-num text-[#ffe08a] text-base">
+                      +{summary.respectEarned}
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs text-[#a8adba]">
+                    {summary.respectBreakdown.map((item) => (
+                      <div key={item.label} className="flex items-center justify-between">
+                        <span>{item.label}</span>
+                        <span className="font-mono-num text-white">+{item.points}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Result Actions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {summary.mode === 'tournament' && summary.won && !summary.isTournamentFinal ? (
+                    <button
+                      onClick={() => handleKickOff('tournament')}
+                      className="gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Trophy className="w-4 h-4" />
+                      Play Cup Final
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleKickOff()}
+                      className="gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      Play Again
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      handleExitToHub();
+                      setActiveTab('card');
+                    }}
+                    className="py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Shield className="w-4 h-4 text-[#f2b72c]" />
+                    View Striker Card
+                  </button>
+                </div>
+                <button
+                  onClick={handleExitToHub}
+                  className="w-full text-center text-xs text-[#707787] hover:text-white cursor-pointer"
+                >
+                  Back to Home Hub
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

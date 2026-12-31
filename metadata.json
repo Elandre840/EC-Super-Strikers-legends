@@ -1,0 +1,6 @@
+{
+  "name": "EC Super Strikers",
+  "description": "Play as yourself in an AI-powered 3D street football game inspired by Qonce and your hometown. Earn Respect, generate local clubs and rivalries, hear multilingual match commentary, and share your Striker Card.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
