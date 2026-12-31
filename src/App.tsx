@@ -46,6 +46,7 @@ import { PlayerBuilderPanel } from './components/PlayerBuilderPanel';
 import { TouchControls } from './components/TouchControls';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
+import { isAIOfflineOrStandalone } from './utils/platform';
 
 type HubTab = 'play' | 'world' | 'card' | 'ranks';
 
@@ -148,8 +149,8 @@ export default function App() {
           // ignore
         }
       }
-      // Skip live AI network calls completely when offline
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      // Skip live AI network calls cleanly when offline or running as a standalone APK
+      if (isAIOfflineOrStandalone()) return;
 
       // Only request live AI commentary on high-impact moments to stay well within API quotas
       const isMajor = evt.eventType === 'goal' || evt.eventType === 'kickoff' || evt.eventType === 'fulltime';

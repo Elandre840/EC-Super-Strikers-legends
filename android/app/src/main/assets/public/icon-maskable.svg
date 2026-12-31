@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141822"/>
+      <stop offset="100%" stop-color="#090b0f"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffe08a"/>
+      <stop offset="50%" stop-color="#f2b72c"/>
+      <stop offset="100%" stop-color="#b98011"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed background for Android maskable safe zone -->
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- Centered Crest inside 70% safe zone -->
+  <g transform="translate(256, 256) scale(0.72) translate(-256, -256)">
+    <path d="M256 64L416 122V258C416 350 344 416 256 448C168 416 96 350 96 258V122L256 64Z" fill="#0f1219" stroke="url(#gold)" stroke-width="18" stroke-linejoin="round"/>
+    <path d="M256 98L384 144V252C384 328 326 382 256 410C186 382 128 328 128 252V144L256 98Z" fill="#f2b72c" fill-opacity="0.12"/>
+    <circle cx="256" cy="214" r="56" fill="none" stroke="url(#gold)" stroke-width="10"/>
+    <polygon points="256,178 286,199 275,235 237,235 226,199" fill="url(#gold)"/>
+    <text x="256" y="346" text-anchor="middle" fill="#f6f4ee" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="78" letter-spacing="4">EC</text>
+  </g>
+</svg>

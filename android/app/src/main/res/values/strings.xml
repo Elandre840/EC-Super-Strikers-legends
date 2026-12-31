@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">EC Super Strikers</string>
+    <string name="title_activity_main">EC Super Strikers</string>
+    <string name="package_name">za.co.ecsuperstrikers.test</string>
+    <string name="custom_url_scheme">za.co.ecsuperstrikers.test</string>
+</resources>

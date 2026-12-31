@@ -11,6 +11,7 @@ import {
   SKIN_TONES,
 } from '../types';
 import { ClubBadge } from './ClubBadge';
+import { isAIOfflineOrStandalone } from '../utils/platform';
 
 interface PlayerBuilderPanelProps {
   profile: PlayerProfile;
@@ -39,6 +40,11 @@ export const PlayerBuilderPanel: React.FC<PlayerBuilderPanelProps> = ({
     e.preventDefault();
     const town = townInput.trim();
     if (!town) return;
+    if (isAIOfflineOrStandalone()) {
+      setError('AI hometown generation needs an internet connection and live server. You can play offline with the Qonce league and customize your player anytime.');
+      setSuccessMsg(null);
+      return;
+    }
     setGenerating(true);
     setError(null);
     setSuccessMsg(null);

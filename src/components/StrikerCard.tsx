@@ -9,6 +9,7 @@ import {
   getRankForRespect,
 } from '../types';
 import { ClubBadge } from './ClubBadge';
+import { isAIOfflineOrStandalone } from '../utils/platform';
 
 const CARD_BG_URL = '/src/assets/images/striker_card_crest_1798662985835.jpg';
 
@@ -36,6 +37,10 @@ export const StrikerCard: React.FC<StrikerCardProps> = ({
   const rankInfo = getRankForRespect(stats.respect);
 
   const handleGenerateScout = async () => {
+    if (isAIOfflineOrStandalone()) {
+      setScoutError('AI scout reports need an internet connection and live server. You can still download your Striker Card PNG offline.');
+      return;
+    }
     setLoadingScout(true);
     setScoutError(null);
     try {
