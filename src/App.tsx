@@ -23,6 +23,8 @@ import {
   GameMode,
   HometownWorld,
   LiveHUDState,
+  LocalInputDevice,
+  LocalVersusConfig,
   MatchSummary,
   PerformanceDiagnosticsSnapshot,
   PlayerProfile,
@@ -33,6 +35,12 @@ import {
   TournamentState,
   getRankForRespect,
 } from './types';
+import {
+  DEFAULT_LOCAL_VERSUS_CONFIG,
+  LOCAL_INPUT_DEVICES,
+  getDeviceLabel,
+  normalizeLocalVersusConfig,
+} from './game/localVersus.mjs';
 import {
   DEFAULT_SQUAD_ROSTER,
   findRosterPlayer,
@@ -108,6 +116,9 @@ export default function App() {
   const [performanceDiagnosticsEnabled, setPerformanceDiagnosticsEnabled] = useState(false);
   const [performanceSnapshot, setPerformanceSnapshot] = useState<PerformanceDiagnosticsSnapshot | null>(null);
   const [squadModalOpen, setSquadModalOpen] = useState(false);
+  const [localVersusModalOpen, setLocalVersusModalOpen] = useState(false);
+  const [localVersusConfig, setLocalVersusConfig] = useState<LocalVersusConfig>(DEFAULT_LOCAL_VERSUS_CONFIG);
+  const [activeLocalVersus, setActiveLocalVersus] = useState<LocalVersusConfig>(DEFAULT_LOCAL_VERSUS_CONFIG);
 
   const [activeTab, setActiveTab] = useState<HubTab>('play');
   const [inMatchView, setInMatchView] = useState(false);
@@ -296,6 +307,10 @@ export default function App() {
 
   const handleMatchEnd = useCallback((result: MatchSummary) => {
     setSummary(result);
+    if (result.isLocalVersus) {
+      // Friendly couch-versus matches never mutate career stats or tournament bracket.
+      return;
+    }
     setStats((prev) => {
       const nextStreak = result.won ? prev.currentStreak + 1 : 0;
       const updated: CareerStats = {
@@ -442,6 +457,7 @@ export default function App() {
     setSummary(null);
     setCommentary(null);
     setAiError(null);
+    setActiveLocalVersus(DEFAULT_LOCAL_VERSUS_CONFIG);
     setInMatchView(true);
     engineRef.current?.startMatch({
       mode: activeMode,
@@ -454,12 +470,66 @@ export default function App() {
       isTournamentFinal: isCupFinal,
       selectedSquad: activeSquadPlayers,
       selectedHeroId: activeHeroPlayer.id,
+      localVersus: DEFAULT_LOCAL_VERSUS_CONFIG,
+    });
+  };
+
+  const handleUpdateLocalVersusDevice = (team: 'home' | 'away', device: LocalInputDevice) => {
+    setLocalVersusConfig((prev) => {
+      if (team === 'home') {
+        const nextAway = prev.awayInput === device ? prev.homeInput : prev.awayInput;
+        return normalizeLocalVersusConfig({ ...prev, homeInput: device, awayInput: nextAway });
+      }
+      const nextHome = prev.homeInput === device ? prev.awayInput : prev.homeInput;
+      return normalizeLocalVersusConfig({ ...prev, homeInput: nextHome, awayInput: device });
+    });
+  };
+
+  const handleSwapLocalVersusInputs = () => {
+    setLocalVersusConfig((prev) =>
+      normalizeLocalVersusConfig({
+        ...prev,
+        homeInput: prev.awayInput,
+        awayInput: prev.homeInput,
+      }),
+    );
+  };
+
+  const handleStartLocalVersus = (overrideConfig?: LocalVersusConfig) => {
+    const normalized = normalizeLocalVersusConfig({
+      ...(overrideConfig || localVersusConfig),
+      enabled: true,
+    });
+    const lvAwayClub =
+      world.clubs.find((c) => c.id === selectedOpponentId && c.id !== homeClub.id) ||
+      world.clubs.find((c) => c.id !== homeClub.id) ||
+      world.clubs[0];
+
+    setLocalVersusConfig(normalized);
+    setActiveLocalVersus(normalized);
+    setLocalVersusModalOpen(false);
+    setSummary(null);
+    setCommentary(null);
+    setAiError(null);
+    setInMatchView(true);
+    engineRef.current?.startMatch({
+      mode: 'quick',
+      difficulty: 'regular',
+      teamSize: 3,
+      homeClub,
+      awayClub: lvAwayClub,
+      profile,
+      world,
+      selectedSquad: getActiveSquadPlayers(roster, squadSelection, 3),
+      selectedHeroId: activeHeroPlayer.id,
+      localVersus: normalized,
     });
   };
 
   const handleExitToHub = () => {
     setInMatchView(false);
     setSummary(null);
+    setActiveLocalVersus(DEFAULT_LOCAL_VERSUS_CONFIG);
     engineRef.current?.returnToAttract();
   };
 
@@ -714,6 +784,14 @@ export default function App() {
                       >
                         <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
                         Kick Off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocalVersusModalOpen(true)}
+                        className="min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#0e2030] hover:bg-[#142c42] border border-[#38bdf8]/55 text-[#bae6fd] font-display font-bold text-base sm:text-lg tracking-wide flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <Gamepad2 className="w-4 h-4 text-[#38bdf8]" />
+                        Local Versus
                       </button>
                       <button
                         type="button"
@@ -1026,6 +1104,159 @@ export default function App() {
               onClose={() => setSquadModalOpen(false)}
             />
           )}
+
+          {/* Local Versus (Couch Multiplayer) Setup Modal */}
+          {localVersusModalOpen && (
+            <div className="pointer-events-auto fixed inset-0 z-50 bg-[#090b0f]/86 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+              <div className="hairline-panel rounded-2xl p-5 sm:p-6 w-full max-w-lg my-auto space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-extrabold text-3xl text-white tracking-wide leading-none">
+                      LOCAL VERSUS
+                    </h2>
+                    <p className="text-xs text-[#a8adba] mt-1">
+                      3v3 · Global Camera · Offline · One Device
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLocalVersusModalOpen(false)}
+                    aria-label="Close Local Versus setup"
+                    className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/12 border border-white/12 flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Home Team Card (Gold / P1) */}
+                  <div className="rounded-xl bg-[#0e121a] border border-[#f2b72c]/45 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold tracking-wider uppercase text-[#f2b72c]">
+                        Home · P1
+                      </span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#f2b72c]" />
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <ClubBadge
+                        shortName={homeClub.shortName}
+                        primaryHex={homeClub.primaryHex}
+                        secondaryHex={homeClub.secondaryHex}
+                        size={36}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white truncate">{homeClub.name}</div>
+                        <div className="text-[11px] text-[#8b92a3]">Attacks Right →</div>
+                      </div>
+                    </div>
+                    <label className="block text-[11px] text-[#a8adba]">
+                      <span className="block mb-1">Control Input</span>
+                      <select
+                        aria-label="Home team input device"
+                        value={localVersusConfig.homeInput}
+                        onChange={(e) =>
+                          handleUpdateLocalVersusDevice('home', e.target.value as LocalInputDevice)
+                        }
+                        className="w-full min-h-10 rounded-lg bg-[#090b0f] border border-white/15 px-2.5 text-sm text-white"
+                      >
+                        {LOCAL_INPUT_DEVICES.map((dev) => (
+                          <option key={dev} value={dev}>
+                            {getDeviceLabel(dev)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* Away Team Card (Cyan / P2) */}
+                  <div className="rounded-xl bg-[#0e121a] border border-[#38bdf8]/45 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold tracking-wider uppercase text-[#38bdf8]">
+                        Away · P2
+                      </span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#38bdf8]" />
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <ClubBadge
+                        shortName={awayClub.shortName}
+                        primaryHex={awayClub.primaryHex}
+                        secondaryHex={awayClub.secondaryHex}
+                        size={36}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <select
+                          aria-label="Away opponent club"
+                          value={awayClub.id}
+                          onChange={(e) => setSelectedOpponentId(e.target.value)}
+                          className="w-full rounded bg-[#090b0f] border border-white/12 px-2 py-1 text-xs font-semibold text-white"
+                        >
+                          {world.clubs
+                            .filter((c) => c.id !== homeClub.id)
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                        </select>
+                        <div className="text-[11px] text-[#8b92a3] mt-0.5">← Attacks Left</div>
+                      </div>
+                    </div>
+                    <label className="block text-[11px] text-[#a8adba]">
+                      <span className="block mb-1">Control Input</span>
+                      <select
+                        aria-label="Away team input device"
+                        value={localVersusConfig.awayInput}
+                        onChange={(e) =>
+                          handleUpdateLocalVersusDevice('away', e.target.value as LocalInputDevice)
+                        }
+                        className="w-full min-h-10 rounded-lg bg-[#090b0f] border border-white/15 px-2.5 text-sm text-white"
+                      >
+                        {LOCAL_INPUT_DEVICES.map((dev) => (
+                          <option key={dev} value={dev}>
+                            {getDeviceLabel(dev)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#a8adba] rounded-lg bg-[#090b0f]/70 border border-white/10 px-3 py-2">
+                  <span>
+                    <strong className="text-white">Xbox:</strong> Stick · A Pass · B/X Shoot/Tackle · LT Press · RT Run · Y Skill
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSwapLocalVersusInputs}
+                    className="text-[#38bdf8] hover:text-[#bae6fd] font-semibold cursor-pointer"
+                  >
+                    Swap Controls
+                  </button>
+                  <span className="w-full text-[#8b92a3]">
+                    <strong className="text-white">Touch:</strong> On-screen pad &nbsp;·&nbsp; <strong className="text-white">Keyboard:</strong> WASD/Arrows · J Pass/Switch · Space Shoot/Tackle · X Slide · F Press · Shift Run · L Skill
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleStartLocalVersus()}
+                    className="gold-button min-h-[46px] rounded-xl font-display font-extrabold text-lg tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    START MATCH
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLocalVersusModalOpen(false)}
+                    className="min-h-[46px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm cursor-pointer"
+                  >
+                    Back to Menu
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1037,12 +1268,14 @@ export default function App() {
           {/* Top Scoreboard Bar */}
           <div className="flex items-start justify-between px-4 md:px-6 pt-4">
             <div className="text-xs text-white/70 hidden sm:block bg-[#090b0f]/80 border border-white/10 px-3 py-1.5 rounded-lg">
-              {hud.teamSize}v{hud.teamSize} · {mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · {world.town}
+              {hud.isLocalVersus
+                ? `3v3 · Local Versus · ${world.town}`
+                : `${hud.teamSize}v${hud.teamSize} · ${mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · ${world.town}`}
             </div>
 
             {/* Center Broadcast Scoreboard */}
             <div className="mx-auto sm:mx-0 flex items-center bg-[#090b0f]/90 border border-white/15 rounded-xl overflow-hidden shadow-xl">
-              <div className="flex items-center gap-2.5 px-3.5 py-2">
+              <div className="flex items-center gap-2 px-3 py-2">
                 <span
                   className="w-2.5 h-6 rounded-sm shrink-0"
                   style={{ backgroundColor: homeClub.primaryHex }}
@@ -1050,6 +1283,9 @@ export default function App() {
                 <span className="font-display font-bold text-lg tracking-wide text-white">
                   {homeClub.shortName}
                 </span>
+                {hud.isLocalVersus && (
+                  <span className="text-[10px] font-bold text-[#f2b72c] tracking-wider">P1</span>
+                )}
               </div>
 
               <div className="px-4 py-1.5 bg-[#151923] flex items-center gap-2.5 border-x border-white/10">
@@ -1057,12 +1293,15 @@ export default function App() {
                   {hud.scoreHome}
                 </span>
                 <span className="text-white/35 text-sm">–</span>
-                <span className="font-display font-extrabold text-2xl text-white font-mono-num leading-none">
+                <span className={`font-display font-extrabold text-2xl font-mono-num leading-none ${hud.isLocalVersus ? 'text-[#7dd3fc]' : 'text-white'}`}>
                   {hud.scoreAway}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2.5 px-3.5 py-2">
+              <div className="flex items-center gap-2 px-3 py-2">
+                {hud.isLocalVersus && (
+                  <span className="text-[10px] font-bold text-[#38bdf8] tracking-wider">P2</span>
+                )}
                 <span className="font-display font-bold text-lg tracking-wide text-white">
                   {awayClub.shortName}
                 </span>
@@ -1121,10 +1360,28 @@ export default function App() {
           {/* Center Goal Celebration Banner */}
           {hud.phase === 'goal' && (
             <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center animate-goal-banner">
-              <div className="font-display font-extrabold text-7xl md:text-8xl tracking-tight gold-gradient-text drop-shadow-2xl leading-none">
-                {hud.goalTeam === 'home' ? 'GOAL!' : 'CONCEDED'}
+              <div
+                className={`font-display font-extrabold text-7xl md:text-8xl tracking-tight drop-shadow-2xl leading-none ${
+                  hud.isLocalVersus && hud.goalTeam === 'away'
+                    ? 'text-[#38bdf8]'
+                    : 'gold-gradient-text'
+                }`}
+              >
+                {hud.isLocalVersus
+                  ? hud.goalTeam === 'home'
+                    ? 'P1 GOAL!'
+                    : 'P2 GOAL!'
+                  : hud.goalTeam === 'home'
+                    ? 'GOAL!'
+                    : 'CONCEDED'}
               </div>
-              <div className="mt-2 inline-block px-5 py-1.5 rounded-lg bg-[#090b0f]/90 border border-[#f2b72c]/50 text-white font-display font-bold text-2xl tracking-wide">
+              <div
+                className={`mt-2 inline-block px-5 py-1.5 rounded-lg bg-[#090b0f]/90 border text-white font-display font-bold text-2xl tracking-wide ${
+                  hud.isLocalVersus && hud.goalTeam === 'away'
+                    ? 'border-[#38bdf8]/60'
+                    : 'border-[#f2b72c]/50'
+                }`}
+              >
                 {hud.goalScorer} · {hud.goalDetail}
               </div>
             </div>
@@ -1137,7 +1394,9 @@ export default function App() {
                 KICK OFF
               </div>
               <div className="text-xs text-[#f2b72c] font-semibold mt-1">
-                Attack right → · Score under the floodlights
+                {hud.isLocalVersus
+                  ? `P1 (${getDeviceLabel(activeLocalVersus.homeInput)}) → · ← P2 (${getDeviceLabel(activeLocalVersus.awayInput)})`
+                  : 'Attack right → · Score under the floodlights'}
               </div>
             </div>
           )}
@@ -1170,7 +1429,9 @@ export default function App() {
             {/* Desktop Stamina + Key Hints Bar */}
             <div className={`${showTouchPad ? 'hidden' : 'hidden lg:flex'} items-center gap-5 bg-[#090b0f]/86 border border-white/12 rounded-xl px-4 py-2 text-xs`}>
               <div className="flex items-center gap-2 min-w-[110px]">
-                <span className="text-[#707787] font-medium">Stamina</span>
+                <span className={hud.isLocalVersus ? 'text-[#f2b72c] font-bold' : 'text-[#707787] font-medium'}>
+                  {hud.isLocalVersus ? 'P1' : 'Stamina'}
+                </span>
                 <div className="flex-1 h-2 bg-white/12 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-[#f2b72c] transition-all duration-100"
@@ -1178,6 +1439,17 @@ export default function App() {
                   />
                 </div>
               </div>
+              {hud.isLocalVersus && (
+                <div className="flex items-center gap-2 min-w-[96px]">
+                  <span className="text-[#38bdf8] font-bold">P2</span>
+                  <div className="flex-1 h-2 bg-white/12 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#38bdf8] transition-all duration-100"
+                      style={{ width: `${hud.awayStamina ?? 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
               <div className="h-4 w-px bg-white/12" />
               <div className="flex items-center gap-4 text-[#a8adba]">
                 <span><strong className="text-white">WASD</strong> Move</span>
@@ -1193,7 +1465,7 @@ export default function App() {
                 )}
                 <span><strong className="text-white">Shift</strong> Sprint</span>
               </div>
-              {hud.trickStreak > 0 && (
+              {hud.trickStreak > 0 && !hud.isLocalVersus && (
                 <>
                   <div className="h-4 w-px bg-white/12" />
                   <span className="text-[#f2b72c] font-bold font-mono-num">
@@ -1204,11 +1476,22 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile Touch Controls (auto on mobile/tablet, toggleable on desktop) */}
-          {!hud.paused && hud.phase !== 'fulltime' && (
+          {/* Mobile Touch Controls (in Local Versus, show only when Touch is assigned or manually toggled) */}
+          {!hud.paused &&
+            hud.phase !== 'fulltime' &&
+            (!hud.isLocalVersus ||
+              activeLocalVersus.homeInput === 'touch' ||
+              activeLocalVersus.awayInput === 'touch' ||
+              showTouchPad) && (
             <TouchControls
-              hasBall={hud.hasBall}
-              forceVisible={showTouchPad}
+              hasBall={hud.isLocalVersus ? Boolean(hud.touchHasBall) : hud.hasBall}
+              forceVisible={
+                showTouchPad ||
+                (Boolean(hud.isLocalVersus) &&
+                  (activeLocalVersus.homeInput === 'touch' ||
+                    activeLocalVersus.awayInput === 'touch'))
+              }
+              accent={hud.isLocalVersus && hud.touchTeam === 'away' ? 'cyan' : 'gold'}
               onMoveChange={(mx, mz) => {
                 if (engineRef.current) {
                   engineRef.current.touchInput.moveX = mx;
@@ -1264,7 +1547,9 @@ export default function App() {
                     Resume Match
                   </button>
                   <button
-                    onClick={() => handleKickOff()}
+                    onClick={() =>
+                      activeLocalVersus.enabled ? handleStartLocalVersus(activeLocalVersus) : handleKickOff()
+                    }
                     className="w-full py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/12 text-white font-semibold text-sm cursor-pointer"
                   >
                     Restart Match
@@ -1330,17 +1615,23 @@ export default function App() {
               <div className="hairline-panel rounded-2xl p-6 md:p-8 w-full max-w-lg space-y-6 my-auto">
                 <div className="text-center space-y-2">
                   <p className="text-xs font-semibold text-[#f2b72c] tracking-wide">
-                    {summary.wonCup
-                      ? 'Community Cup Champions'
-                      : summary.mode === 'tournament' && summary.draw
-                        ? summary.isTournamentFinal
-                          ? 'Cup Final Draw · Replay Required'
-                          : 'Semi-Final Draw · Replay Required'
-                        : summary.won
-                          ? 'Full-Time Victory'
-                          : summary.draw
-                            ? 'Full-Time Draw'
-                            : 'Full-Time'}
+                    {summary.isLocalVersus
+                      ? summary.draw
+                        ? 'Local Versus · Draw'
+                        : summary.scoreHome > summary.scoreAway
+                          ? 'Local Versus · Home (P1) Wins'
+                          : 'Local Versus · Away (P2) Wins'
+                      : summary.wonCup
+                        ? 'Community Cup Champions'
+                        : summary.mode === 'tournament' && summary.draw
+                          ? summary.isTournamentFinal
+                            ? 'Cup Final Draw · Replay Required'
+                            : 'Semi-Final Draw · Replay Required'
+                          : summary.won
+                            ? 'Full-Time Victory'
+                            : summary.draw
+                              ? 'Full-Time Draw'
+                              : 'Full-Time'}
                   </p>
                   <div className="flex items-center justify-center gap-6 py-2">
                     <div className="flex flex-col items-center gap-1.5 w-24">
@@ -1401,30 +1692,44 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Respect Earned Breakdown */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="flex items-center gap-1.5 text-[#f2b72c]">
-                      <Award className="w-4 h-4" />
-                      Respect Earned
-                    </span>
-                    <span className="font-mono-num text-[#ffe08a] text-base">
-                      +{summary.respectEarned}
-                    </span>
+                {/* Respect Earned Breakdown (hidden for friendly Local Versus) */}
+                {summary.isLocalVersus ? (
+                  <div className="rounded-xl bg-[#0e121a] border border-white/10 px-4 py-3 text-center text-xs text-[#a8adba]">
+                    Friendly Local Versus match · Career stats &amp; Community Cup unchanged
                   </div>
-                  <div className="space-y-1 text-xs text-[#a8adba]">
-                    {summary.respectBreakdown.map((item) => (
-                      <div key={item.label} className="flex items-center justify-between">
-                        <span>{item.label}</span>
-                        <span className="font-mono-num text-white">+{item.points}</span>
-                      </div>
-                    ))}
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span className="flex items-center gap-1.5 text-[#f2b72c]">
+                        <Award className="w-4 h-4" />
+                        Respect Earned
+                      </span>
+                      <span className="font-mono-num text-[#ffe08a] text-base">
+                        +{summary.respectEarned}
+                      </span>
+                    </div>
+                    <div className="space-y-1 text-xs text-[#a8adba]">
+                      {summary.respectBreakdown.map((item) => (
+                        <div key={item.label} className="flex items-center justify-between">
+                          <span>{item.label}</span>
+                          <span className="font-mono-num text-white">+{item.points}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Result Actions */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  {summary.mode === 'tournament' && summary.won && !summary.isTournamentFinal ? (
+                  {summary.isLocalVersus ? (
+                    <button
+                      onClick={() => handleStartLocalVersus(activeLocalVersus)}
+                      className="gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      Play Again
+                    </button>
+                  ) : summary.mode === 'tournament' && summary.won && !summary.isTournamentFinal ? (
                     <button
                       onClick={() => handleKickOff('tournament')}
                       className="gold-button py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"

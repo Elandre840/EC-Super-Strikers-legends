@@ -17,9 +17,11 @@ import {
 } from '../src/game/cameraSettings.mjs';
 import {
   blendFirstTouchTarget,
+  computeFirstTouch,
   dampMovementVelocity,
   getAnalogInputComponent,
   getControlledMoveSpeed,
+  getDribbleFeedForward,
   getDribbleLead,
   getDribbleTetherLambda,
   getMovementAccelerationLambda,
@@ -28,8 +30,42 @@ import {
   getNormalizedMovementComponent,
   getTurnSeverity,
 } from '../src/game/movementTuning.mjs';
+import {
+  computeLaneObstructionPenalty,
+  computePassCandidateScore,
+  computePassTrajectory,
+  getInterceptionEligibilityRadius,
+  nudgeSupportTarget,
+} from '../src/game/passingTuning.mjs';
+import {
+  clampShotCharge,
+  computeShotSpin,
+  computeShotSpread,
+  computeShotTargetZ,
+  computeShotTrajectory,
+  evaluateAIShotOpportunity,
+} from '../src/game/shootingTuning.mjs';
+import {
+  computeLocomotionPose,
+  dampAnimValue,
+  getStrideAmplitude,
+  getStrideCadence,
+  resolveLocomotionState,
+  wrapAngleDelta,
+} from '../src/game/locomotionAnim.mjs';
 import { clearInputForResume, clampFrameDelta } from '../src/game/simulationTiming.mjs';
 import { PerformanceDiagnostics, PERFORMANCE_SAMPLE_CAPACITY } from '../src/game/performanceDiagnostics.mjs';
+import {
+  DEFAULT_LOCAL_VERSUS_CONFIG,
+  clearInputEdges,
+  computeJockeySpot,
+  copyInputState,
+  createEmptyInputState,
+  getDeviceForTeam,
+  getDeviceLabel,
+  normalizeLocalVersusConfig,
+  resetInputState,
+} from '../src/game/localVersus.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -866,6 +902,675 @@ test('Sprint 3H.1: SWITCH and SLIDE fire once per tap across repeated frames, co
   assert.ok(engineSrc.includes('if (bJust) this.touchInput.tacklePressed = true;'));
   assert.ok(engineSrc.includes('if (xJust) this.touchInput.slidePressed = true;'));
   assert.ok(engineSrc.includes('this.autoSwitchHoldTimer = 0.22;'));
+});
+
+// 13. Sprint 3I: First Touch, Ball Control & Dribbling
+test('Sprint 3I: First touch rewards clean face-on and in-stride traps and scales with speed & angle', () => {
+  const out = { offX: 0, offZ: 0, duration: 0, cushionDist: 0, isDifficult: false };
+
+  // Slow/rolling ball settles cleanly with zero lag
+  computeFirstTouch(out, 3.0, 0, 0.22, 0, 0, -Math.PI / 2);
+  assert.equal(out.cushionDist, 0);
+  assert.equal(out.duration, 0);
+  assert.equal(out.isDifficult, false);
+
+  // Ordinary face-on pass (ball moves +X, player faces -X -> facingDot = -1.0) MUST be a clean trap (bug fix)
+  computeFirstTouch(out, 10.0, 0, 0.22, 0, 0, -Math.PI / 2);
+  assert.equal(out.isDifficult, false, 'Face-on ordinary pass must be controlled cleanly');
+  assert.ok(out.cushionDist >= 0.36 && out.cushionDist <= 0.50, `Unexpected normal cushion: ${out.cushionDist}`);
+  assert.ok(out.offX < -0.35, 'Clean face-on stationary trap cushions toward player facing direction');
+
+  // Faster incoming pass produces appropriately stronger cushion than ordinary pass
+  const normalCushion = out.cushionDist;
+  computeFirstTouch(out, 15.0, 0, 0.22, 0, 0, -Math.PI / 2);
+  assert.equal(out.isDifficult, false);
+  assert.ok(out.cushionDist > normalCushion && out.cushionDist <= 0.72, `Fast clean pass cushion: ${out.cushionDist}`);
+
+  // In-stride through-ball reception (moving +X, ball moving +X) is clean and cushioned ahead
+  computeFirstTouch(out, 13.0, 0, 0.22, 6.5, 0, Math.PI / 2);
+  assert.equal(out.isDifficult, false);
+  assert.ok(out.offX > 0.45, 'In-stride reception should cushion into player stride');
+
+  // Bouncing high ball or extreme >15.5 m/s bullet triggers heavier controlled touch (bounded <= 0.96m)
+  computeFirstTouch(out, 18.0, 0, 0.85, 0, 0, Math.PI / 2);
+  assert.equal(out.isDifficult, true);
+  assert.ok(out.cushionDist >= 0.62 && out.cushionDist <= 0.96);
+  assert.ok(out.duration >= 0.11 && out.duration <= 0.28);
+
+  // Zero-alloc & single centralized clearPassState() teardown (no dangling activePass on >23 m/s deflection)
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('computeFirstTouch(\n      _firstTouchOut,'));
+  assert.equal((engineSrc.match(/this\.activePass = null;/g) || []).length, 1);
+});
+
+test('Sprint 3I: Walk vs sprint dribbling keeps ball ahead without lag, handles sharp turns, and stays FPS-consistent', () => {
+  const simulateDribble = (fps, moveSpeed, isStreet = false, isCutBack = false) => {
+    const dt = 1 / fps;
+    let px = 0;
+    let bx = 0.48;
+    let maxStep = 0;
+    let steadyOffset = 0;
+    const lead = getDribbleLead(moveSpeed, isStreet, isCutBack);
+    const tether = isCutBack ? Math.min(getDribbleTetherLambda(moveSpeed), 10) : getDribbleTetherLambda(moveSpeed);
+    const ff = getDribbleFeedForward(isCutBack, false);
+    for (let i = 0; i < fps * 2; i++) {
+      const prevBx = bx;
+      px += moveSpeed * dt;
+      const ffX = bx + moveSpeed * dt * ff;
+      bx = dampMovementVelocity(ffX, px + lead, tether, dt);
+      maxStep = Math.max(maxStep, Math.abs(bx - prevBx));
+      steadyOffset = bx - px;
+    }
+    return { steadyOffset, maxStep };
+  };
+
+  const walk = simulateDribble(60, 3.5);
+  const run = simulateDribble(60, 7.35);
+  const sprint = simulateDribble(60, 10.0);
+  const streetSprint = simulateDribble(60, 10.0, true);
+
+  // Ball ALWAYS rides cleanly ahead of feet (no backward lag behind toes while sprinting!)
+  assert.ok(walk.steadyOffset > 0.45 && walk.steadyOffset < 0.56, `Walk offset: ${walk.steadyOffset}`);
+  assert.ok(run.steadyOffset > walk.steadyOffset && run.steadyOffset < 0.62, `Run offset: ${run.steadyOffset}`);
+  assert.ok(sprint.steadyOffset > run.steadyOffset + 0.14 && sprint.steadyOffset < 0.90, `Sprint offset: ${sprint.steadyOffset}`);
+  assert.ok(streetSprint.steadyOffset < sprint.steadyOffset, 'Street cage sprint keeps tighter control');
+
+  // Frame-rate consistency across 20 / 30 / 60 FPS
+  const s20 = simulateDribble(20, 9.2).steadyOffset;
+  const s30 = simulateDribble(30, 9.2).steadyOffset;
+  const s60 = simulateDribble(60, 9.2).steadyOffset;
+  assert.ok(Math.abs(s20 - s60) < 0.04 && Math.abs(s30 - s60) < 0.02, `Dribble FPS drift: ${s20}, ${s30}, ${s60}`);
+
+  // Possession transition from 0.92m pickup eases smoothly without teleportation
+  const out = { offX: 0, offZ: 0, duration: 0, cushionDist: 0, isDifficult: false };
+  computeFirstTouch(out, 11.0, 0, 0.22, 0, 0, -Math.PI / 2);
+  let bx = -0.92;
+  const dt = 1 / 60;
+  let maxSingleFrameJump = 0;
+  const totalFrames = Math.ceil(out.duration / dt);
+  for (let i = 0; i < totalFrames; i++) {
+    const remain = 1 - i / totalFrames;
+    const prev = bx;
+    const target = blendFirstTouchTarget(0.48, 0, out.offX, remain);
+    const lambda = 17.5 + (9 - 17.5) * remain;
+    bx = dampMovementVelocity(bx + 0 * getDribbleFeedForward(false, true), target, lambda, dt);
+    maxSingleFrameJump = Math.max(maxSingleFrameJump, Math.abs(bx - prev));
+  }
+  assert.ok(maxSingleFrameJump < 0.14, `First-touch pickup jumped too fast: ${maxSingleFrameJump}`);
+
+  // Cut-back lowers feed-forward for realistic turn inertia
+  assert.ok(getDribbleFeedForward(true, false) < getDribbleFeedForward(false, false));
+  assert.equal(getDribbleFeedForward(false, true), 0);
+});
+
+// 14. Sprint 3J: Passing Intelligence, Interceptions & Teammate Support
+test('Sprint 3J: Directional pass targeting favors open forward options and preserves intentional backward passes', () => {
+  const score = (dirX, dirZ, dx, dz, moveVx = 0, moveVz = 0, lanePenalty = 0) =>
+    computePassCandidateScore({
+      dirX,
+      dirZ,
+      dx,
+      dz,
+      dist: Math.hypot(dx, dz),
+      moveVx,
+      moveVz,
+      lanePenalty,
+    });
+
+  // Short & medium directional pass selection
+  assert.ok(score(1, 0, 5, 0) > score(1, 0, 2, 4), 'Short forward option beats angled option');
+  assert.ok(score(1, 0, 10, 1) > score(1, 0, -4, 0), 'Forward option strongly beats teammate behind passer');
+  // Crowding penalty avoids dumping to a teammate glued right next to passer (<2.2m)
+  assert.ok(score(1, 0, 6, 0) > score(1, 0, 1.0, 0), 'Open medium option beats crowded 1m option');
+
+  // Intentional backward pass still selects the backward teammate clearly
+  assert.ok(score(-1, 0, -6, 0.5) > score(-1, 0, 5, 0), 'Backward aim must select backward teammate');
+
+  // Lane obstruction smoothly favors an open diagonal over a tightly blocked central pass
+  const blockedPen = computeLaneObstructionPenalty(4, 0.1, 0, 0, 8, 0);
+  const grazePen = computeLaneObstructionPenalty(4, 0.95, 0, 0, 8, 0);
+  const clearPen = computeLaneObstructionPenalty(4, 2.0, 0, 0, 8, 0);
+  assert.ok(blockedPen > grazePen && grazePen > clearPen && clearPen === 0);
+  assert.ok(score(1, 0, 8, 2.2, 0, 0, clearPen) > score(1, 0, 8, 0, 0, 0, blockedPen), 'Open lane beats blocked straight lane');
+});
+
+test('Sprint 3J: Progressive pass trajectories, teammate spacing, interceptions, and Sprint 3I reception integration', () => {
+  const traj = { speed: 0, bvy: 0 };
+  const sShort = computePassTrajectory(traj, 4, 3).speed;
+  const sMed = computePassTrajectory(traj, 9, 3).speed;
+  const sLong5 = computePassTrajectory(traj, 16, 5).speed;
+  assert.ok(sShort >= 9.5 && sShort <= 12.0, `Short pass speed: ${sShort}`);
+  assert.ok(sMed > sShort && sMed <= 16.0, `Medium pass speed (controllable, below 16.5 deflection): ${sMed}`);
+  assert.ok(sLong5 > sMed && sLong5 <= 21.5, `Long 5v5 pass speed: ${sLong5}`);
+
+  // Teammate support avoids clustering on top of the ball carrier and clamps inside pitch
+  const sup = { x: 0, z: 0 };
+  nudgeSupportTarget(sup, 1.0, 0.5, 0, 0, 15.9, 9.9);
+  assert.ok(Math.hypot(sup.x, sup.z) >= 3.09, 'Supporting teammate must maintain >=3.1m triangle spacing');
+  nudgeSupportTarget(sup, 30, 30, 0, 0, 15.9, 9.9);
+  assert.ok(sup.x <= 14.4 && sup.z <= 8.65, 'Support target must clamp cleanly inside pitch');
+
+  // Defensive interception eligibility respects missed-tackle recovery and rear-foot fast balls
+  const baseR = 0.76;
+  const recR = getInterceptionEligibilityRadius(baseR, 0.30, 10, 10, 0, -Math.PI / 2, 0, 0);
+  const behindFastR = getInterceptionEligibilityRadius(baseR, 0, 15, 15, 0, Math.PI / 2, 6, 0);
+  const normalR = getInterceptionEligibilityRadius(baseR, 0, 12, 12, 0, -Math.PI / 2, 0, 0);
+  assert.equal(normalR, baseR);
+  assert.ok(recR < baseR, 'Recovering defender must have reduced interception reach');
+  assert.ok(behindFastR < baseR, 'Fast pass behind a sprinting defender trims reach');
+
+  // End-to-end pass trajectory + interception + Sprint 3I first-touch + FPS consistency (20/30/60 FPS)
+  const sim = (fps, defenderAt) => {
+    const dt = 1 / fps;
+    const t = computePassTrajectory({ speed: 0, bvy: 0 }, 9, 3);
+    let bx = 0, prevBx = 0, bvx = t.speed, by = 0.22, bvy = t.bvy;
+    for (let f = 0; f < fps * 1.5; f++) {
+      prevBx = bx;
+      bvy -= 17.5 * dt;
+      bx += bvx * dt;
+      by += bvy * dt;
+      if (by < 0.22) { by = 0.22; bvy = 0; bvx *= Math.pow(0.44, dt); }
+      else { bvx *= Math.pow(0.76, dt); }
+      if (defenderAt !== null && by <= 0.95) {
+        const d = pointToSegmentDist(defenderAt.x, defenderAt.z, prevBx, 0, bx, 0).dist;
+        if (d < 0.76) return 'intercepted';
+      }
+      if (bx >= 9) {
+        const out = { offX: 0, offZ: 0, duration: 0, cushionDist: 0, isDifficult: false };
+        computeFirstTouch(out, bvx, 0, by, 0, 0, -Math.PI / 2);
+        return out.isDifficult ? 'heavy' : 'clean';
+      }
+    }
+    return 'short';
+  };
+  for (const fps of [20, 30, 60]) {
+    assert.equal(sim(fps, null), 'clean', `Open 9m medium pass should arrive cleanly @${fps} FPS`);
+    assert.equal(sim(fps, { x: 4.5, z: 0.2 }), 'intercepted', `Well-positioned defender intercepts @${fps} FPS`);
+    assert.equal(sim(fps, { x: 4.5, z: 1.4 }), 'clean', `Mispositioned defender fails to intercept @${fps} FPS`);
+  }
+
+  // Possession-state cleanup & existing control wiring preserved
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('computePassTrajectory(_passTrajOut,'));
+  assert.ok(engineSrc.includes('getInterceptionEligibilityRadius('));
+  assert.ok(engineSrc.includes('nudgeSupportTarget('));
+  assert.ok(engineSrc.includes('this.clearEdgeInputs();'));
+  assert.ok(engineSrc.includes('this.gpShootHeld = bDown || xDown;'));
+});
+
+// 15. Sprint 3K: Shooting Mechanics, Ball Trajectories & Finishing
+test('Sprint 3K: Progressive charge, power caps, running momentum, directional aim, spread, and spin profiles', () => {
+  assert.equal(clampShotCharge(0), 0.02);
+  assert.equal(clampShotCharge(-1), 0.02);
+  assert.equal(clampShotCharge(NaN), 0.02);
+  assert.equal(clampShotCharge(1.8), 1.0);
+
+  const out = { power: 0, baseLoft: 0 };
+  computeShotTrajectory(out, { charge: 0.02, dist: 9, teamSize: 3, goalHeight: 2.3 });
+  const pQuick = out.power;
+  const lQuick = out.baseLoft;
+  computeShotTrajectory(out, { charge: 0.50, dist: 9, teamSize: 3, goalHeight: 2.3 });
+  const pMid = out.power;
+  const lMid = out.baseLoft;
+  computeShotTrajectory(out, { charge: 1.0, dist: 9, teamSize: 3, goalHeight: 2.3 });
+  const pMax = out.power;
+  const lMax = out.baseLoft;
+  assert.ok(pQuick < pMid && pMid < pMax, 'Power must scale progressively from quick tap to full charge');
+  assert.ok(lQuick < lMid && lMid < lMax, 'Loft must rise progressively across charge bands');
+
+  // Running forward momentum grants modest deterministic strike bonus, capped safely
+  computeShotTrajectory(out, { charge: 1.0, dist: 9, teamSize: 5, goalHeight: 2.4 });
+  const pStatic5 = out.power;
+  computeShotTrajectory(out, { charge: 1.0, dist: 9, teamSize: 5, goalHeight: 2.4, shooterVx: 10, baseDirX: 1, baseDirZ: 0 });
+  const pRun5 = out.power;
+  assert.ok(pRun5 > pStatic5 + 0.8 && pRun5 <= 16.8 + 17.2 + 1.1 + 1e-9, `Unexpected running 5v5 cap: ${pStatic5} -> ${pRun5}`);
+  computeShotTrajectory(out, { charge: 1.0, dist: 9, teamSize: 5, goalHeight: 2.4, shooterVx: 40, baseDirX: 1, baseDirZ: 0 });
+  assert.equal(out.power, 16.8 + 17.2 + 1.1, 'Extreme velocity must clamp cleanly at max power cap');
+
+  // Close-range finishing dampens elevation so box finishes stay low & crisp
+  computeShotTrajectory(out, { charge: 1.0, dist: 4, teamSize: 3, goalHeight: 2.3 });
+  const lClose = out.baseLoft;
+  assert.ok(lClose < lMax * 0.65, `Close-range loft should dampen cleanly: ${lClose} vs ${lMax}`);
+
+  // Directional aiming deadzone, analog scaling & keeper-opposite neutral bias
+  const ghw = 3.05;
+  assert.ok(computeShotTargetZ(0.05, ghw, 0.8, true) < -1.5, 'Neutral shot aims opposite keeper (+Z -> -Z)');
+  assert.ok(computeShotTargetZ(-0.08, ghw, -0.8, true) > 1.5, 'Neutral shot aims opposite keeper (-Z -> +Z)');
+  assert.equal(computeShotTargetZ(0, ghw, 0.8, false), 0);
+  const mildAim = computeShotTargetZ(0.45, ghw, -0.5, true);
+  const fullAim = computeShotTargetZ(1.0, ghw, -0.5, true);
+  assert.ok(mildAim > 0 && fullAim > mildAim && Math.abs(fullAim - ghw * 0.80) < 1e-9);
+
+  // Modest spread rewards balanced facing strikes over sprinting cut-backs
+  const setSpread = computeShotSpread({ charge: 0.4, facingDot: 1, latSpeed: 0, playerSpeed: 2, isCutBack: false, baseDirZ: 0 });
+  const wildSpread = computeShotSpread({ charge: 1.0, facingDot: 0.1, latSpeed: 9, playerSpeed: 10, isCutBack: true, baseDirZ: 0.7 });
+  assert.ok(setSpread < 0.015 && wildSpread > setSpread && wildSpread <= 0.084);
+
+  // Distinct Sprint 2E.2 spin bands
+  const sLow = Math.abs(computeShotSpin({ charge: 0.10, mz: 0, targetZ: 1.5, shooterZ: 0, shooterTeam: 'home' }));
+  const sMed = Math.abs(computeShotSpin({ charge: 0.50, mz: 0, targetZ: 1.5, shooterZ: 0, shooterTeam: 'home' }));
+  const sHigh = Math.abs(computeShotSpin({ charge: 0.95, mz: 0, targetZ: 1.5, shooterZ: 0, shooterTeam: 'home' }));
+  assert.ok(sLow >= 0.35 && sLow < sMed && sMed < sHigh && sHigh <= 2.25);
+});
+
+test('Sprint 3K: Crossbar-safe trajectories, 20/30/60 FPS consistency, AI shot selection, and Sprint 3C/3H.1/3I/3J integration', () => {
+  const simHeightAndZ = (fps, dist, charge, teamSize, goalHeight, goalHalfW, loftJitter = 0) => {
+    const dt = clampFrameDelta(1 / fps);
+    const traj = computeShotTrajectory({ power: 0, baseLoft: 0 }, { charge, dist, teamSize, goalHeight });
+    const targetZ = goalHalfW * 0.75;
+    const len = Math.hypot(dist, targetZ);
+    let x = 0, y = 0.23, z = 0;
+    let vx = (dist / len) * traj.power;
+    let vz = (targetZ / len) * traj.power;
+    let vy = Math.max(0.75, traj.baseLoft + loftJitter);
+    let spin = computeShotSpin({ charge, mz: 0.9, targetZ, shooterZ: 0, shooterTeam: 'home' });
+    for (let f = 0; f < fps * 3; f++) {
+      const spd = Math.hypot(vx, vz);
+      if (spd > 2) {
+        vx += (-vz / spd) * spin * dt * 2.1;
+        vz += (vx / spd) * spin * dt * 2.1;
+      }
+      spin *= Math.pow(0.45, dt);
+      vy -= 17.5 * dt;
+      const px = x, py = y, pz = z;
+      x += vx * dt; y += vy * dt; z += vz * dt;
+      if (y < 0.23) {
+        y = 0.23;
+        vy = vy < -1.8 ? -vy * 0.56 : 0;
+        vx *= Math.pow(0.44, dt);
+        vz *= Math.pow(0.44, dt);
+      } else {
+        vx *= Math.pow(0.84, dt);
+        vz *= Math.pow(0.84, dt);
+      }
+      if (x >= dist) {
+        const t = clamp((dist - px) / (x - px), 0, 1);
+        return { y: lerp(py, y, t), z: lerp(pz, z, t) };
+      }
+    }
+    throw new Error('Shot did not reach goal line');
+  };
+
+  // All 4 formats: full-power rockets (even with max +0.38 jitter) stay cleanly under the crossbar
+  const formats = [
+    { name: '3v3 Street', ts: 3, gh: 2.05, ghw: 2.35 },
+    { name: '3v3 Quick', ts: 3, gh: 2.30, ghw: 2.75 },
+    { name: '5v5 Street', ts: 5, gh: 2.15, ghw: 2.70 },
+    { name: '5v5 Quick', ts: 5, gh: 2.40, ghw: 3.05 },
+  ];
+  for (const f of formats) {
+    for (const dist of [4, 9, 14]) {
+      const low = simHeightAndZ(60, dist, 0.05, f.ts, f.gh, f.ghw);
+      const mid = simHeightAndZ(60, dist, 0.50, f.ts, f.gh, f.ghw);
+      const fullMaxJit = simHeightAndZ(60, dist, 1.0, f.ts, f.gh, f.ghw, 0.38);
+      assert.equal(low.y, 0.23, `${f.name} ${dist}m quick tap should stay flat`);
+      assert.ok(mid.y >= 0.23 && mid.y < f.gh * 0.65, `${f.name} ${dist}m medium shot height: ${mid.y}`);
+      assert.ok(fullMaxJit.y < f.gh - 0.12, `${f.name} ${dist}m full power + jitter risked crossbar: ${fullMaxJit.y} vs ${f.gh}`);
+    }
+    // 9m medium shot clearly rises above a 9m quick tap
+    const low9 = simHeightAndZ(60, 9, 0.05, f.ts, f.gh, f.ghw);
+    const mid9 = simHeightAndZ(60, 9, 0.50, f.ts, f.gh, f.ghw);
+    const full9 = simHeightAndZ(60, 9, 1.0, f.ts, f.gh, f.ghw);
+    assert.ok(mid9.y > low9.y + f.gh * 0.085 && full9.y > mid9.y + 0.6, `${f.name} 9m bands not distinct: ${low9.y} / ${mid9.y} / ${full9.y}`);
+  }
+
+  // Frame-rate consistency across 20 / 30 / 60 FPS
+  const r20 = simHeightAndZ(20, 12, 0.80, 5, 2.4, 3.05);
+  const r30 = simHeightAndZ(30, 12, 0.80, 5, 2.4, 3.05);
+  const r60 = simHeightAndZ(60, 12, 0.80, 5, 2.4, 3.05);
+  assert.ok(Math.abs(r20.y - r60.y) < 0.14 && Math.abs(r30.y - r60.y) < 0.08, `Shot height FPS drift: ${r20.y}, ${r30.y}, ${r60.y}`);
+  assert.ok(Math.abs(r20.z - r60.z) < 0.08 && Math.abs(r30.z - r60.z) < 0.05, `Shot curl FPS drift: ${r20.z}, ${r30.z}, ${r60.z}`);
+
+  // AI shot selection: blocks crowded lane, rejects tight byline angle, aims opposite keeper with difficulty variance
+  assert.equal(evaluateAIShotOpportunity({ distToGoal: 12, shootRange: 11, absDxToGoal: 12, isBlocked: false }).allowed, false);
+  assert.equal(evaluateAIShotOpportunity({ distToGoal: 7, shootRange: 11, absDxToGoal: 7, isBlocked: true }).allowed, false);
+  assert.equal(evaluateAIShotOpportunity({ distToGoal: 6.5, shootRange: 11, absDxToGoal: 1.5, isBlocked: false }).allowed, false);
+  const aiRookie = evaluateAIShotOpportunity({ distToGoal: 7, shootRange: 11, absDxToGoal: 6.5, isBlocked: false, oppKeeperZ: 1.1, difficulty: 'rookie', aimNoise: 0 });
+  const aiLegend = evaluateAIShotOpportunity({ distToGoal: 7, shootRange: 11, absDxToGoal: 6.5, isBlocked: false, oppKeeperZ: 1.1, difficulty: 'legend', aimNoise: 0 });
+  assert.ok(aiRookie.allowed && aiLegend.allowed);
+  assert.ok(aiRookie.aimMz < 0 && aiLegend.aimMz < aiRookie.aimMz, 'Legend AI picks corner further opposite keeper than Rookie');
+
+  // Sprint 3C GK balance compatibility: high fast placed shot lowers save chance cleanly
+  const centralSave = calculateGoalkeeperSaveProbability({ difficulty: 'regular', keeperTeam: 'away', latRatio: 0, heightRatio: 0.1, ballSpeed: 17, isPointBlank: false });
+  const cornerRocketSave = calculateGoalkeeperSaveProbability({ difficulty: 'regular', keeperTeam: 'away', latRatio: 0.85, heightRatio: 0.72, ballSpeed: 34, isPointBlank: false });
+  assert.ok(cornerRocketSave < centralSave - 0.30, `Placed fast shot should challenge GK: ${cornerRocketSave} vs ${centralSave}`);
+
+  // Engine wiring preserves Sprint 3K helpers, single-shot release charging, and Sprint 3H.1/3I/3J integrity
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('computeShotTrajectory(_shotTrajOut,'));
+  assert.ok(engineSrc.includes('evaluateAIShotOpportunity({'));
+  assert.ok(engineSrc.includes('const seed = !this.wasShootHeld ? Math.max(this.shotCharge, 0.021) : this.shotCharge;'));
+  assert.ok(engineSrc.includes('else if (this.wasShootHeld && this.shotCharge >= 0.02)'));
+  assert.ok(engineSrc.includes('this.clearEdgeInputs();'));
+  assert.equal((engineSrc.match(/this\.activePass = null;/g) || []).length, 1);
+});
+
+// 16. Sprint 3L: Player Locomotion, Body Movement & Animation Synchronization
+test('Sprint 3L: Locomotion states, cadence, stride amplitude, turning lean, and deceleration respond smoothly to velocity', () => {
+  assert.equal(resolveLocomotionState({ speed: 0 }), 'IDLE');
+  assert.equal(resolveLocomotionState({ speed: 1.8 }), 'WALK');
+  assert.equal(resolveLocomotionState({ speed: 4.2 }), 'JOG');
+  assert.equal(resolveLocomotionState({ speed: 6.8 }), 'RUN');
+  assert.equal(resolveLocomotionState({ speed: 9.6 }), 'SPRINT');
+  assert.equal(resolveLocomotionState({ speed: 6.8, hasBall: true }), 'DRIBBLE');
+  assert.equal(resolveLocomotionState({ speed: 7.0, turnRate: 5.5 }), 'TURN');
+  assert.equal(resolveLocomotionState({ speed: 7.0, cutBackTimer: 0.1 }), 'TURN');
+  assert.equal(resolveLocomotionState({ speed: 6.0, prevSpeed: 7.0, dt: 1 / 60 }), 'TURN');
+  assert.equal(resolveLocomotionState({ speed: 6.0, kickAnim: 0.2, kickType: 'pass' }), 'PASS');
+  assert.equal(resolveLocomotionState({ speed: 6.0, kickAnim: 0.2, kickType: 'shot' }), 'SHOOT');
+  assert.equal(resolveLocomotionState({ speed: 5.0, tackleTimer: 0.2, isSlideTackle: false }), 'TACKLE');
+  assert.equal(resolveLocomotionState({ speed: 5.0, tackleTimer: 0.2, isSlideTackle: true }), 'SLIDE');
+  assert.equal(resolveLocomotionState({ speed: 1.0, tackleRecoveryTimer: 0.2 }), 'RECOVER');
+  assert.equal(resolveLocomotionState({ speed: 0.5, diveTimer: 0.2 }), 'DIVE');
+  assert.equal(resolveLocomotionState({ speed: 4.0, skillTimer: 0.2 }), 'SKILL');
+
+  // Cadence and stride amplitude rise monotonically from walk -> jog -> run -> sprint
+  const speeds = [0, 1.8, 4.2, 6.8, 9.6];
+  for (let i = 1; i < speeds.length; i++) {
+    assert.ok(getStrideCadence(speeds[i]) > getStrideCadence(speeds[i - 1]), `Cadence must rise at ${speeds[i]} m/s`);
+    assert.ok(getStrideAmplitude(speeds[i], false) > getStrideAmplitude(speeds[i - 1], false), `Stride must grow at ${speeds[i]} m/s`);
+  }
+  // Dribbling keeps slightly tighter stride than open running
+  assert.ok(getStrideAmplitude(9.5, true) < getStrideAmplitude(9.5, false));
+
+  // Shortest angle wrap handles +PI / -PI seam cleanly
+  assert.ok(Math.abs(wrapAngleDelta(Math.PI - 0.1, -Math.PI + 0.1) - 0.2) < 1e-9);
+  assert.ok(Math.abs(wrapAngleDelta(-Math.PI + 0.1, Math.PI - 0.1) + 0.2) < 1e-9);
+
+  // Pose checks: gait bounce, forward lean, braking lean, inward banking, cut-back weight
+  const out = {};
+  const walkPose = { ...computeLocomotionPose(out, { speed: 1.8, walkPhase: Math.PI * 0.5 }) };
+  const sprintPose = { ...computeLocomotionPose(out, { speed: 9.8, walkPhase: Math.PI * 0.5 }) };
+  assert.ok(sprintPose.bodyY > walkPose.bodyY && sprintPose.bodyPitch > walkPose.bodyPitch, 'Sprint must show stronger lean & bounce than walk');
+
+  const decelPose = { ...computeLocomotionPose(out, { speed: 6.5, prevSpeed: 7.0, dt: 1 / 60, walkPhase: 0 }) };
+  const steadyPose = { ...computeLocomotionPose(out, { speed: 6.5, prevSpeed: 6.5, dt: 1 / 60, walkPhase: 0 }) };
+  assert.ok(decelPose.bodyPitch < steadyPose.bodyPitch, 'Hard braking should pitch torso back slightly');
+
+  const gentleTurn = { ...computeLocomotionPose(out, { speed: 5.0, turnRate: 2.0 }) };
+  const sprintTurn = { ...computeLocomotionPose(out, { speed: 9.8, turnRate: 5.0, cutBackTimer: 0.1 }) };
+  assert.ok(gentleTurn.bodyRoll < 0, 'Positive yaw turn leans inward (negative rotation.z -> +X)');
+  assert.ok(Math.abs(sprintTurn.bodyRoll) > Math.abs(gentleTurn.bodyRoll), 'Sharp sprint cut-back leans deeper than gentle turn');
+  assert.ok(Math.abs(sprintTurn.bodyRoll) <= 0.26, 'Bank angle safely bounded');
+
+  const straightAgain = { ...computeLocomotionPose(out, { speed: 9.0, turnRate: 0, latVel: 0 }) };
+  assert.ok(Math.abs(straightAgain.bodyRoll) === 0, 'Straight running recovers bank angle back to zero');
+
+  // Dribble posture lowers center of gravity and opens balancing arms slightly
+  const freeRun = { ...computeLocomotionPose(out, { speed: 7.0, walkPhase: 0 }) };
+  const dribbleRun = { ...computeLocomotionPose(out, { speed: 7.0, walkPhase: 0, hasBall: true, ballDist: 0.65, ballLocalZ: 0.6 }) };
+  assert.ok(dribbleRun.bodyY < freeRun.bodyY && dribbleRun.bodyPitch > freeRun.bodyPitch);
+  assert.ok(Math.abs(dribbleRun.leftArmZ) > Math.abs(freeRun.leftArmZ));
+});
+
+test('Sprint 3L: Kick/pass differentiation, shot wind-up, tackle/slide recovery, 20/30/60 FPS damping, and Sprint 3H.1/3I/3J/3K integration', () => {
+  const out = {};
+
+  // Shot charge anticipation pulls leg back immediately without altering ball physics
+  const windup = { ...computeLocomotionPose(out, { speed: 4.0, hasBall: true, shotCharge: 0.85, kickSide: 1 }) };
+  assert.ok(windup.rightLegX > 0.7 && windup.bodyPitch < 0, 'Shot charge winds up right leg & torso lean-back');
+
+  // Strong shot follow-through visibly differs from soft pass follow-through
+  const passFollow = { ...computeLocomotionPose(out, { speed: 4.0, kickAnim: 0.16, kickDuration: 0.26, kickType: 'pass', kickStrength: 0.35, kickSide: 1 }) };
+  const shotFollow = { ...computeLocomotionPose(out, { speed: 5.0, kickAnim: 0.20, kickDuration: 0.34, kickType: 'shot', kickStrength: 1.0, kickSide: 1 }) };
+  assert.ok(shotFollow.rightLegX < passFollow.rightLegX - 0.3, `Shot follow-through must swing higher than soft pass: ${shotFollow.rightLegX} vs ${passFollow.rightLegX}`);
+  assert.ok(Math.abs(shotFollow.bodyYaw) > Math.abs(passFollow.bodyYaw), 'Shot rotates torso stronger than pass');
+
+  // Left-footed kick swings left leg mirror-symmetrically
+  const leftShot = { ...computeLocomotionPose(out, { speed: 5.0, kickAnim: 0.20, kickDuration: 0.34, kickType: 'shot', kickStrength: 1.0, kickSide: -1 }) };
+  assert.ok(leftShot.leftLegX < -0.9 && leftShot.rightLegX > 0);
+
+  // Standing tackle, slide tackle, and missed-tackle recovery transition smoothly without locking idle
+  const standStart = { ...computeLocomotionPose(out, { speed: 9.0, tackleTimer: 0.31, isSlideTackle: false }) };
+  const standPeak = { ...computeLocomotionPose(out, { speed: 6.0, tackleTimer: 0.18, isSlideTackle: false }) };
+  const standTail = { ...computeLocomotionPose(out, { speed: 2.0, tackleTimer: 0.02, isSlideTackle: false }) };
+  assert.ok(standPeak.leftLegX > standStart.leftLegX && standTail.leftLegX < standPeak.leftLegX, 'Standing tackle lunges progressively then tapers');
+
+  const slidePeak = { ...computeLocomotionPose(out, { speed: 9.0, tackleTimer: 0.22, isSlideTackle: true }) };
+  const slideTail = { ...computeLocomotionPose(out, { speed: 2.5, tackleTimer: 0.02, isSlideTackle: true }) };
+  assert.ok(slidePeak.bodyY < -0.30 && slideTail.bodyY > slidePeak.bodyY, 'Slide drops low and lifts smoothly into recovery');
+
+  const recov = { ...computeLocomotionPose(out, { speed: 1.0, tackleRecoveryTimer: 0.35 }) };
+  const idle = { ...computeLocomotionPose(out, { speed: 1.0 }) };
+  assert.ok(recov.bodyY < idle.bodyY && recov.bodyPitch > idle.bodyPitch, 'Missed-tackle recovery displays lowered hunched posture');
+
+  // Frame-rate independent damping across 20 / 30 / 60 FPS for body lean & recovery
+  const dampSim = (fps) => {
+    const dt = 1 / fps;
+    let roll = -0.25;
+    let leg = -1.1;
+    for (let f = 0; f < fps; f++) {
+      roll = dampAnimValue(roll, 0, 12, dt);
+      leg = dampAnimValue(leg, 0, 15, dt);
+    }
+    return { roll, leg };
+  };
+  const d20 = dampSim(20), d30 = dampSim(30), d60 = dampSim(60);
+  assert.ok(Math.abs(d20.roll - d60.roll) < 1e-9 && Math.abs(d30.roll - d60.roll) < 1e-9);
+  assert.ok(Math.abs(d20.leg - d60.leg) < 1e-9 && Math.abs(d30.leg - d60.leg) < 1e-9);
+
+  // Zero-alloc engine integration & preservation of Sprint 3H.1 / 3I / 3J / 3K
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('computeLocomotionPose(_animPoseOut, _animInput);'));
+  assert.ok(engineSrc.includes("passer.kickType = 'pass';"));
+  assert.ok(engineSrc.includes("shooter.kickType = 'shot';"));
+  assert.ok(engineSrc.includes('this.clearEdgeInputs();'));
+  assert.ok(engineSrc.includes('computeFirstTouch('));
+  assert.ok(engineSrc.includes('computePassTrajectory(_passTrajOut,'));
+  assert.ok(engineSrc.includes('computeShotTrajectory(_shotTrajOut,'));
+  assert.equal((engineSrc.match(/this\.activePass = null;/g) || []).length, 1);
+});
+
+// 17. Sprint 3M: Local Multiplayer (Couch Versus)
+test('Sprint 3M: Local Versus config normalization, distinct-device guard, isolated input buffers, and edge clearing', () => {
+  assert.deepEqual(DEFAULT_LOCAL_VERSUS_CONFIG, {
+    enabled: false,
+    homeInput: 'gamepad',
+    awayInput: 'touch',
+  });
+  assert.deepEqual(normalizeLocalVersusConfig(null), DEFAULT_LOCAL_VERSUS_CONFIG);
+  assert.deepEqual(normalizeLocalVersusConfig({ enabled: true, homeInput: 'invalid', awayInput: 'invalid' }), {
+    enabled: true,
+    homeInput: 'gamepad',
+    awayInput: 'touch',
+  });
+  // Duplicate device assignment automatically resolves to distinct devices
+  const dedupedGp = normalizeLocalVersusConfig({ enabled: true, homeInput: 'gamepad', awayInput: 'gamepad' });
+  assert.equal(dedupedGp.homeInput, 'gamepad');
+  assert.notEqual(dedupedGp.awayInput, dedupedGp.homeInput);
+
+  const dedupedTouch = normalizeLocalVersusConfig({ enabled: true, homeInput: 'touch', awayInput: 'touch' });
+  assert.equal(dedupedTouch.homeInput, 'touch');
+  assert.notEqual(dedupedTouch.awayInput, dedupedTouch.homeInput);
+
+  assert.equal(getDeviceForTeam({ enabled: true, homeInput: 'gamepad', awayInput: 'keyboard' }, 'home'), 'gamepad');
+  assert.equal(getDeviceForTeam({ enabled: true, homeInput: 'gamepad', awayInput: 'keyboard' }, 'away'), 'keyboard');
+  assert.equal(getDeviceLabel('gamepad'), 'Xbox Controller');
+  assert.equal(getDeviceLabel('touch'), 'Touchscreen');
+  assert.equal(getDeviceLabel('keyboard'), 'Keyboard');
+
+  // Isolated per-device states: clearing edges preserves held inputs; zero cross-talk
+  const gpRaw = createEmptyInputState();
+  const touchRaw = createEmptyInputState();
+  const kbRaw = createEmptyInputState();
+  const homeCtx = createEmptyInputState();
+  const awayCtx = createEmptyInputState();
+
+  gpRaw.moveX = 0.85;
+  gpRaw.shootHeld = true;
+  gpRaw.passPressed = true;
+  gpRaw.switchPressed = true;
+  touchRaw.moveX = -0.9;
+  touchRaw.sprint = true;
+  touchRaw.pressHeld = true;
+  touchRaw.slidePressed = true;
+  kbRaw.moveZ = 1.0;
+  kbRaw.tacklePressed = true;
+
+  copyInputState(homeCtx, gpRaw);
+  copyInputState(awayCtx, touchRaw);
+  assert.equal(homeCtx.moveX, 0.85);
+  assert.equal(homeCtx.shootHeld, true);
+  assert.equal(homeCtx.slidePressed, false);
+  assert.equal(awayCtx.moveX, -0.9);
+  assert.equal(awayCtx.pressHeld, true);
+  assert.equal(awayCtx.shootHeld, false);
+
+  clearInputEdges(gpRaw);
+  clearInputEdges(touchRaw);
+  clearInputEdges(kbRaw);
+  assert.equal(gpRaw.passPressed, false);
+  assert.equal(gpRaw.switchPressed, false);
+  assert.equal(gpRaw.shootHeld, true);
+  assert.equal(gpRaw.moveX, 0.85);
+  assert.equal(touchRaw.slidePressed, false);
+  assert.equal(touchRaw.pressHeld, true);
+  assert.equal(touchRaw.sprint, true);
+  assert.equal(kbRaw.tacklePressed, false);
+  assert.equal(kbRaw.moveZ, 1.0);
+
+  // Suspend / controller disconnect reset clears everything
+  resetInputState(gpRaw);
+  assert.deepEqual(gpRaw, createEmptyInputState());
+  assert.equal(touchRaw.pressHeld, true, 'Resetting disconnected gamepad must not clear active touch input');
+});
+
+test('Sprint 3M: Symmetric jockeying, independent two-player simulation, AI/GK parity, and UI/engine wiring', () => {
+  // Symmetric jockey spot mirrors cleanly toward each team's own goal
+  const homeSpot = computeJockeySpot({ x: 0, z: 0 }, 'home', 15.9, 9.9, 0, 0, 1.45);
+  const awaySpot = computeJockeySpot({ x: 0, z: 0 }, 'away', 15.9, 9.9, 0, 0, 1.45);
+  assert.ok(homeSpot.x < -1.4 && Math.abs(homeSpot.x + awaySpot.x) < 1e-9, 'Home jockeys left (-X), Away mirrors right (+X)');
+  assert.equal(homeSpot.z, 0);
+  assert.equal(awaySpot.z, 0);
+
+  // Both teams stay clamped inside pitch boundaries near goals
+  const homeEdge = computeJockeySpot({ x: 0, z: 0 }, 'home', 15.9, 9.9, -15.6, 0, 1.45);
+  const awayEdge = computeJockeySpot({ x: 0, z: 0 }, 'away', 15.9, 9.9, 15.6, 0, 1.45);
+  assert.ok(homeEdge.x >= -15.2 - 1e-9 && awayEdge.x <= 15.2 + 1e-9);
+
+  // Simulate Xbox + Keyboard simultaneously: independent movement, shot charging, pass/switch, slide, pause, restart
+  const simulatePair = (cfg) => {
+    const devState = {
+      gamepad: createEmptyInputState(),
+      touch: createEmptyInputState(),
+      keyboard: createEmptyInputState(),
+    };
+    const match = {
+      cfg: normalizeLocalVersusConfig(cfg),
+      home: { idx: 1, charge: 0, wasShoot: false, switches: 0, passes: 0, tackles: 0, slides: 0, x: -4 },
+      away: { idx: 4, charge: 0, wasShoot: false, switches: 0, passes: 0, tackles: 0, slides: 0, x: 4 },
+      homeHasBall: true,
+      awayHasBall: false,
+      scoreHome: 0,
+      scoreAway: 0,
+      paused: false,
+    };
+    const stepTeam = (team, dt) => {
+      const slot = team === 'home' ? match.home : match.away;
+      const hasBall = team === 'home' ? match.homeHasBall : match.awayHasBall;
+      const inp = devState[getDeviceForTeam(match.cfg, team)];
+      slot.x += inp.moveX * 7.35 * dt;
+      if (inp.switchPressed) {
+        slot.switches++;
+        slot.idx = team === 'home' ? (slot.idx === 1 ? 2 : 1) : (slot.idx === 4 ? 5 : 4);
+      } else if (inp.passPressed) {
+        if (hasBall) slot.passes++;
+        else slot.switches++;
+      }
+      if (!hasBall && inp.slidePressed) slot.slides++;
+      else if (!hasBall && inp.tacklePressed) slot.tackles++;
+      if (hasBall && inp.shootHeld) {
+        slot.charge = Math.min(1, (!slot.wasShoot ? Math.max(slot.charge, 0.021) : slot.charge) + dt * 1.65);
+        slot.wasShoot = true;
+      } else if (slot.wasShoot && slot.charge >= 0.02) {
+        slot.wasShoot = false;
+        slot.charge = 0;
+      }
+    };
+    const step = (dt) => {
+      if (!match.paused) {
+        stepTeam('home', dt);
+        stepTeam('away', dt);
+      }
+      clearInputEdges(devState.gamepad);
+      clearInputEdges(devState.touch);
+      clearInputEdges(devState.keyboard);
+    };
+    return { devState, match, step };
+  };
+
+  // Scenario A: Xbox (Home) + Touch (Away)
+  const xt = simulatePair({ enabled: true, homeInput: 'gamepad', awayInput: 'touch' });
+  xt.devState.gamepad.moveX = 1;
+  xt.devState.gamepad.shootHeld = true;
+  xt.devState.touch.moveX = -1;
+  xt.devState.touch.switchPressed = true;
+  xt.devState.touch.slidePressed = true;
+  for (let i = 0; i < 15; i++) xt.step(1 / 60);
+  assert.ok(xt.match.home.x > -3 && xt.match.away.x < 3, 'Both teams move independently toward each other');
+  assert.ok(xt.match.home.charge > 0.35 && xt.match.away.charge === 0, 'Only Home charges shoot');
+  assert.equal(xt.match.away.switches, 1, 'Away single switch fires once');
+  assert.equal(xt.match.away.slides, 1, 'Away single slide fires once');
+  assert.equal(xt.match.home.switches, 0);
+  assert.equal(xt.match.home.slides, 0);
+
+  // Scenario B: Xbox (Away) + Keyboard (Home)
+  const xk = simulatePair({ enabled: true, homeInput: 'keyboard', awayInput: 'gamepad' });
+  xk.match.homeHasBall = false;
+  xk.match.awayHasBall = true;
+  xk.devState.keyboard.moveX = -1;
+  xk.devState.keyboard.tacklePressed = true;
+  xk.devState.gamepad.moveX = -1;
+  xk.devState.gamepad.passPressed = true;
+  xk.step(1 / 60);
+  xk.step(1 / 60);
+  assert.equal(xk.match.home.tackles, 1, 'Keyboard Home defender tackles once');
+  assert.equal(xk.match.away.passes, 1, 'Xbox Away attacker passes once');
+  assert.ok(xk.match.away.x < 4 && xk.match.home.x < -4);
+
+  // Pause blocks movement & swallows edges cleanly
+  xk.match.paused = true;
+  const hx = xk.match.home.x;
+  xk.devState.keyboard.switchPressed = true;
+  xk.step(1 / 60);
+  xk.match.paused = false;
+  xk.step(1 / 60);
+  assert.equal(xk.match.home.switches, 0, 'Paused edge must not leak into resume');
+  assert.ok(xk.match.home.x < hx, 'Movement resumes cleanly');
+
+  // Verify symmetric AI/GK rules, camera isolation, Touch accent, career-stat guard & Sprint 3H.1-3L preservation
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('private awayControlledIdx = 5;'));
+  assert.ok(engineSrc.includes('private awayShotCharge = 0;'));
+  assert.ok(engineSrc.includes('private awayWasShootHeld = false;'));
+  assert.ok(engineSrc.includes('private gpRaw: InputState = createEmptyInputState();'));
+  assert.ok(engineSrc.includes('private kbRaw: InputState = createEmptyInputState();'));
+  assert.ok(engineSrc.includes("private updateTeamUserInput(dt: number, team: 'home' | 'away', input: InputState)"));
+  assert.ok(engineSrc.includes('computeJockeySpot(_jockeySpotOut, team, this.halfW, this.halfH, focusX, focusZ, 1.45)'));
+  assert.ok(engineSrc.includes('const effDiffMult = isVersus ? 1.0 : diffMult;'));
+  assert.ok(engineSrc.includes("difficulty: this.localVersus.enabled ? 'regular' : this.config.difficulty,"));
+  assert.ok(engineSrc.includes("const isAwayControlled = this.localVersus.enabled && p.team === 'away' && idx === this.awayControlledIdx && this.phase === 'playing';"));
+  assert.ok(engineSrc.includes('_localVersusCameraSettings'));
+  assert.ok(engineSrc.includes('isLocalVersus: this.localVersus.enabled'));
+  assert.ok(engineSrc.includes('touchHasBall: Boolean(touchPlayer && this.owner === touchPlayer),'));
+  assert.ok(engineSrc.includes('touchTeam,'));
+  assert.ok(engineSrc.includes('this.clearEdgeInputs();'));
+  assert.ok(engineSrc.includes('computeFirstTouch('));
+  assert.ok(engineSrc.includes('computePassTrajectory(_passTrajOut,'));
+  assert.ok(engineSrc.includes('computeShotTrajectory(_shotTrajOut,'));
+  assert.ok(engineSrc.includes('computeLocomotionPose(_animPoseOut, _animInput);'));
+  assert.equal((engineSrc.match(/this\.activePass = null;/g) || []).length, 1);
+
+  const appSrc = read('src/App.tsx');
+  assert.ok(appSrc.includes('LOCAL VERSUS'));
+  assert.ok(appSrc.includes('if (result.isLocalVersus) {'));
+  assert.ok(appSrc.includes('handleStartLocalVersus'));
+  assert.ok(appSrc.includes("accent={hud.isLocalVersus && hud.touchTeam === 'away' ? 'cyan' : 'gold'}"));
+  assert.ok(appSrc.includes('hasBall={hud.isLocalVersus ? Boolean(hud.touchHasBall) : hud.hasBall}'));
+
+  const touchSrc = read('src/components/TouchControls.tsx');
+  assert.ok(touchSrc.includes("accent?: 'gold' | 'cyan'"));
+  assert.ok(touchSrc.includes("accent === 'cyan' ? 'bg-[#38bdf8]' : 'bg-[#f2b72c]'"));
 });
 
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

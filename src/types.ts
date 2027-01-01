@@ -3,6 +3,12 @@ export type Difficulty = 'rookie' | 'regular' | 'legend';
 export type TeamSize = 3 | 5;
 export type CommentaryLang = 'English' | 'isiXhosa' | 'Afrikaans';
 export type CameraMode = 'follow' | 'global' | 'side';
+export type LocalInputDevice = 'gamepad' | 'touch' | 'keyboard';
+export interface LocalVersusConfig {
+  enabled: boolean;
+  homeInput: LocalInputDevice;
+  awayInput: LocalInputDevice;
+}
 export interface CameraSettings {
   mode: CameraMode;
   zoom: number;
@@ -145,6 +151,7 @@ export interface MatchSummary {
   isTournamentFinal?: boolean;
   wonCup?: boolean;
   lastGoalMinute?: number;
+  isLocalVersus?: boolean;
 }
 
 export interface LiveHUDState {
@@ -165,6 +172,11 @@ export interface LiveHUDState {
   muted: boolean;
   paused: boolean;
   teamSize: TeamSize;
+  isLocalVersus?: boolean;
+  touchHasBall?: boolean;
+  touchTeam?: 'home' | 'away';
+  awayStamina?: number;
+  awayShotCharge?: number;
 }
 
 export interface PerformanceDiagnosticsSnapshot {

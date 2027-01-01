@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from 'react';
 interface TouchControlsProps {
   hasBall: boolean;
   forceVisible?: boolean;
+  accent?: 'gold' | 'cyan';
   onMoveChange: (mx: number, mz: number) => void;
   onShootHold: (held: boolean) => void;
   onPass: () => void;
@@ -27,6 +28,7 @@ function haptic(ms = 14) {
 export const TouchControls: React.FC<TouchControlsProps> = ({
   hasBall,
   forceVisible = false,
+  accent = 'gold',
   onMoveChange,
   onShootHold,
   onPass,
@@ -130,7 +132,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       >
         <div
           ref={knobRef}
-          className="w-12 h-12 rounded-full bg-[#f2b72c] border-2 border-white/90 shadow-lg transition-transform duration-75"
+          className={`w-12 h-12 rounded-full border-2 border-white/90 shadow-lg transition-transform duration-75 ${
+            accent === 'cyan' ? 'bg-[#38bdf8]' : 'bg-[#f2b72c]'
+          }`}
         />
       </div>
 
@@ -191,7 +195,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 onPointerUp={() => onShootHold(false)}
                 onPointerCancel={() => onShootHold(false)}
                 onPointerLeave={() => onShootHold(false)}
-                className="w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer touch-none"
+                className={`w-[72px] h-[72px] rounded-full active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer touch-none ${
+                  accent === 'cyan' ? 'bg-[#38bdf8]' : 'bg-[#f2b72c]'
+                }`}
               >
                 SHOOT
               </button>
@@ -249,7 +255,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                   haptic(22);
                   onTackle();
                 }}
-                className="w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-xs tracking-wide shadow-xl cursor-pointer touch-none"
+                className={`w-[72px] h-[72px] rounded-full active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-xs tracking-wide shadow-xl cursor-pointer touch-none ${
+                  accent === 'cyan' ? 'bg-[#38bdf8]' : 'bg-[#f2b72c]'
+                }`}
               >
                 TACKLE
               </button>

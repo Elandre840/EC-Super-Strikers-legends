@@ -7,6 +7,8 @@ import {
   GameMode,
   HometownWorld,
   LiveHUDState,
+  LocalInputDevice,
+  LocalVersusConfig,
   MatchSummary,
   PerformanceDiagnosticsSnapshot,
   PlayerProfile,
@@ -29,9 +31,11 @@ import {
 } from './cameraSettings.mjs';
 import {
   blendFirstTouchTarget,
+  computeFirstTouch,
   dampMovementVelocity,
   getAnalogInputComponent,
   getControlledMoveSpeed,
+  getDribbleFeedForward,
   getDribbleLead,
   getDribbleTetherLambda,
   getMovementAccelerationLambda,
@@ -40,6 +44,36 @@ import {
   getNormalizedMovementComponent,
   getTurnSeverity,
 } from './movementTuning.mjs';
+import {
+  computeLaneObstructionPenalty,
+  computePassCandidateScore,
+  computePassTrajectory,
+  getInterceptionEligibilityRadius,
+  nudgeSupportTarget,
+} from './passingTuning.mjs';
+import {
+  clampShotCharge,
+  computeShotSpin,
+  computeShotSpread,
+  computeShotTargetZ,
+  computeShotTrajectory,
+  evaluateAIShotOpportunity,
+} from './shootingTuning.mjs';
+import {
+  computeLocomotionPose,
+  dampAnimValue,
+  wrapAngleDelta,
+} from './locomotionAnim.mjs';
+import {
+  clearInputEdges,
+  computeJockeySpot,
+  copyInputState,
+  createEmptyInputState,
+  DEFAULT_LOCAL_VERSUS_CONFIG,
+  getDeviceForTeam,
+  normalizeLocalVersusConfig,
+  resetInputState,
+} from './localVersus.mjs';
 import { clearInputForResume, clampFrameDelta } from './simulationTiming.mjs';
 import { PerformanceDiagnostics } from './performanceDiagnostics.mjs';
 
@@ -68,6 +102,7 @@ export interface EngineConfig {
   isTournamentFinal?: boolean;
   selectedSquad?: RosterPlayer[];
   selectedHeroId?: string;
+  localVersus?: LocalVersusConfig;
 }
 
 type PlayerRole = 'keeper' | 'defender' | 'midfielder' | 'striker';
@@ -100,6 +135,12 @@ interface SimPlayer {
   prevZ: number;
   stunTimer: number;
   kickAnim: number;
+  kickDuration: number;
+  kickType: 'none' | 'pass' | 'shot';
+  kickStrength: number;
+  kickSide: -1 | 1;
+  prevFacing: number;
+  prevSpeed: number;
   walkPhase: number;
   firstTouchTimer: number;
   firstTouchDuration: number;
@@ -232,6 +273,68 @@ const _goldColor = new THREE.Color('#f2b72c');
 const _whiteColor = new THREE.Color('#f6f4ee');
 const _sparkRed = new THREE.Color('#ff6b35');
 const _turfColor = new THREE.Color('#3ca35c');
+const _firstTouchOut = {
+  offX: 0,
+  offZ: 0,
+  duration: 0,
+  cushionDist: 0,
+  isDifficult: false,
+};
+const _passTrajOut = { speed: 0, bvy: 0 };
+const _supportTargetOut = { x: 0, z: 0 };
+const _shotTrajOut = { power: 0, baseLoft: 0 };
+const _animPoseOut = {
+  state: 'IDLE',
+  walkPhaseStep: 0,
+  strideBlendTarget: 0,
+  bodyX: 0,
+  bodyY: 0,
+  bodyPitch: 0,
+  bodyRoll: 0,
+  bodyYaw: 0,
+  leftLegX: 0,
+  rightLegX: 0,
+  leftArmX: 0,
+  rightArmX: 0,
+  leftArmZ: 0,
+  rightArmZ: 0,
+  blendLambda: 12,
+};
+const _animInput = {
+  speed: 0,
+  prevSpeed: 0,
+  dt: 1 / 60,
+  walkPhase: 0,
+  turnRate: 0,
+  latVel: 0,
+  cutBackTimer: 0,
+  hasBall: false,
+  ballDist: 99,
+  ballLocalZ: 0,
+  kickAnim: 0,
+  kickDuration: 0.26,
+  kickType: 'none' as 'none' | 'pass' | 'shot',
+  kickStrength: 0.5,
+  kickSide: 1,
+  shotCharge: 0,
+  tackleTimer: 0,
+  isSlideTackle: false,
+  tackleRecoveryTimer: 0,
+  diveTimer: 0,
+  diveDuration: 0.36,
+  diveDir: 0,
+  diveHeight: 0.5,
+  isPressing: false,
+  isDefending: false,
+  skillTimer: 0,
+};
+const _jockeySpotOut = { x: 0, z: 0 };
+const _localVersusCameraSettings: CameraSettings = {
+  mode: 'global',
+  zoom: 1.0,
+  height: 0.5,
+  smoothing: 4.5,
+};
 
 export class StreetFootballEngine {
   private container: HTMLElement;
@@ -333,6 +436,9 @@ export class StreetFootballEngine {
   private players: SimPlayer[] = [];
   private controlledIdx = 2; // home[2] is user hero initially
   private autoSwitchHoldTimer = 0;
+  private localVersus: LocalVersusConfig = { ...DEFAULT_LOCAL_VERSUS_CONFIG };
+  private awayControlledIdx = 5;
+  private awayAutoSwitchHoldTimer = 0;
 
   // Match state
   private phase: LiveHUDState['phase'] = 'attract';
@@ -379,11 +485,17 @@ export class StreetFootballEngine {
   };
   private shotCharge = 0;
   private wasShootHeld = false;
+  private awayShotCharge = 0;
+  private awayWasShootHeld = false;
   private gpMoveX = 0;
   private gpMoveZ = 0;
   private gpSprint = false;
   private gpPressHeld = false;
   private gpShootHeld = false;
+  private gpRaw: InputState = createEmptyInputState();
+  private kbRaw: InputState = createEmptyInputState();
+  private homeCtxInput: InputState = createEmptyInputState();
+  private awayCtxInput: InputState = createEmptyInputState();
   private gpPrevButtons: boolean[] = [];
   private prevTime = 0;
   private crowdAnimTimer = 0;
@@ -773,6 +885,12 @@ export class StreetFootballEngine {
         prevZ: homeZ,
         stunTimer: 0,
         kickAnim: 0,
+        kickDuration: 0.26,
+        kickType: 'none',
+        kickStrength: 0.5,
+        kickSide: 1,
+        prevFacing: team === 'home' ? Math.PI / 2 : -Math.PI / 2,
+        prevSpeed: 0,
         walkPhase: Math.random() * Math.PI * 2,
         firstTouchTimer: 0,
         firstTouchDuration: 0,
@@ -884,7 +1002,12 @@ export class StreetFootballEngine {
       addPlayer('a-st', awayMates[2] || 'Rival ST', 'away', 'striker', 0, false, this.halfW * 0.14, -this.halfH * 0.14, 9, 5);
     }
 
+    this.localVersus = normalizeLocalVersusConfig(config.localVersus);
     this.controlledIdx = Math.max(0, this.players.findIndex((p) => p.isHero));
+    const awayOutfieldIdx = this.players.findIndex((p) => p.team === 'away' && p.role === 'striker');
+    this.awayControlledIdx = awayOutfieldIdx >= 0
+      ? awayOutfieldIdx
+      : Math.max(0, this.players.findIndex((p) => p.team === 'away' && p.role !== 'keeper'));
     this.scoreHome = 0;
     this.scoreAway = 0;
     this.timeRemaining = this.matchDuration;
@@ -899,6 +1022,9 @@ export class StreetFootballEngine {
     this.trickStreak = 0;
     this.lastGoalMinute = 0;
     this.shotCharge = 0;
+    this.wasShootHeld = false;
+    this.awayShotCharge = 0;
+    this.awayWasShootHeld = false;
     this.paused = false;
 
     this.resetKickoff('home');
@@ -940,6 +1066,8 @@ export class StreetFootballEngine {
     this.touchInput.skillPressed = false;
     this.touchInput.tacklePressed = false;
     this.touchInput.slidePressed = false;
+    clearInputEdges(this.gpRaw);
+    clearInputEdges(this.kbRaw);
   }
 
   public togglePause(): boolean {
@@ -947,7 +1075,14 @@ export class StreetFootballEngine {
     this.clearEdgeInputs();
     if (!this.paused) {
       this.shotCharge = 0;
-      this.wasShootHeld = this.getMoveVector().shootHeld;
+      this.awayShotCharge = 0;
+      if (this.localVersus.enabled) {
+        this.wasShootHeld = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'home'), 'home', this.homeCtxInput).shootHeld;
+        this.awayWasShootHeld = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'away'), 'away', this.awayCtxInput).shootHeld;
+      } else {
+        this.wasShootHeld = this.getMoveVector().shootHeld;
+        this.awayWasShootHeld = false;
+      }
     }
     this.pushHUD();
     return this.paused;
@@ -968,6 +1103,10 @@ export class StreetFootballEngine {
 
   private clearInputsAfterSuspend() {
     clearInputForResume(this.touchInput);
+    resetInputState(this.gpRaw);
+    resetInputState(this.kbRaw);
+    resetInputState(this.homeCtxInput);
+    resetInputState(this.awayCtxInput);
     this.keys.clear();
     this.gpMoveX = 0;
     this.gpMoveZ = 0;
@@ -977,6 +1116,8 @@ export class StreetFootballEngine {
     this.gpPrevButtons.fill(false);
     this.shotCharge = 0;
     this.wasShootHeld = false;
+    this.awayShotCharge = 0;
+    this.awayWasShootHeld = false;
     this.clearEdgeInputs();
   }
 
@@ -1055,11 +1196,23 @@ export class StreetFootballEngine {
       p.receiverState = 'normal';
       p.receiveAssistTimer = 0;
       p.receiveAssistDuration = 0;
+      p.kickAnim = 0;
+      p.kickType = 'none';
+      p.prevSpeed = 0;
       p.facing = p.team === 'home' ? Math.PI / 2 : -Math.PI / 2;
+      p.prevFacing = p.facing;
       p.rig.root.position.set(p.x, 0, p.z);
     });
     const heroIdx = this.players.findIndex((p) => p.isHero);
     this.controlledIdx = heroIdx >= 0 ? heroIdx : Math.min(2, this.players.length - 1);
+    const awayStrikerIdx = this.players.findIndex((p) => p.team === 'away' && p.role === 'striker');
+    this.awayControlledIdx = awayStrikerIdx >= 0
+      ? awayStrikerIdx
+      : Math.max(0, this.players.findIndex((p) => p.team === 'away' && p.role !== 'keeper'));
+    this.shotCharge = 0;
+    this.wasShootHeld = false;
+    this.awayShotCharge = 0;
+    this.awayWasShootHeld = false;
   }
 
   private handleResize() {
@@ -1090,16 +1243,20 @@ export class StreetFootballEngine {
     soundEngine.unlock();
     if (!this.keys.has(code)) {
       if (this.phase === 'playing' && !this.paused) {
+        const kbTarget = this.localVersus.enabled ? this.kbRaw : this.touchInput;
+        const kbTeam: 'home' | 'away' = this.localVersus.enabled
+          ? (this.localVersus.awayInput === 'keyboard' ? 'away' : 'home')
+          : 'home';
+        const kbPlayer = this.players[kbTeam === 'away' ? this.awayControlledIdx : this.controlledIdx];
         if (code === 'KeyJ' || code === 'KeyZ' || code === 'KeyE') {
-          this.touchInput.passPressed = true;
+          kbTarget.passPressed = true;
         }
         if (code === 'KeyL' || code === 'KeyC' || code === 'KeyQ') {
-          this.touchInput.skillPressed = true;
+          kbTarget.skillPressed = true;
         }
         if (code === 'KeyX') {
-          const hero = this.players[this.controlledIdx];
-          if (!hero || this.owner !== hero) {
-            this.touchInput.slidePressed = true;
+          if (!kbPlayer || this.owner !== kbPlayer) {
+            kbTarget.slidePressed = true;
           }
         }
       }
@@ -1273,7 +1430,13 @@ export class StreetFootballEngine {
       this.updateCamera(dt);
       if (this.phaseTimer <= 0) {
         this.phase = 'playing';
-        this.wasShootHeld = this.getMoveVector().shootHeld;
+        if (this.localVersus.enabled) {
+          this.wasShootHeld = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'home'), 'home', this.homeCtxInput).shootHeld;
+          this.awayWasShootHeld = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'away'), 'away', this.awayCtxInput).shootHeld;
+        } else {
+          this.wasShootHeld = this.getMoveVector().shootHeld;
+          this.awayWasShootHeld = false;
+        }
         this.pushHUD();
       }
       return;
@@ -1337,10 +1500,18 @@ export class StreetFootballEngine {
       if (this.pendingHomeShot.timeRemaining <= 0) this.pendingHomeShot = null;
     }
     this.autoSwitchHoldTimer = Math.max(0, this.autoSwitchHoldTimer - dt);
+    this.awayAutoSwitchHoldTimer = Math.max(0, this.awayAutoSwitchHoldTimer - dt);
     this.totalActiveTicks++;
     if (this.owner?.team === 'home') this.homePossessionTicks++;
 
-    this.updateUserInput(dt);
+    if (this.localVersus.enabled) {
+      const homeIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'home'), 'home', this.homeCtxInput);
+      const awayIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'away'), 'away', this.awayCtxInput);
+      this.updateTeamUserInput(dt, 'home', homeIn);
+      this.updateTeamUserInput(dt, 'away', awayIn);
+    } else {
+      this.updateUserInput(dt);
+    }
     this.updateAI(dt);
     this.updatePlayerMovement(dt);
     this.prevBx = this.bx;
@@ -1399,6 +1570,11 @@ export class StreetFootballEngine {
     this.gpSprint = false;
     this.gpPressHeld = false;
     this.gpShootHeld = false;
+    this.gpRaw.moveX = 0;
+    this.gpRaw.moveZ = 0;
+    this.gpRaw.sprint = false;
+    this.gpRaw.pressHeld = false;
+    this.gpRaw.shootHeld = false;
 
     let pad: Gamepad | null = null;
     try {
@@ -1420,6 +1596,7 @@ export class StreetFootballEngine {
 
     if (!pad) {
       if (this.gpPrevButtons.length > 0) this.gpPrevButtons.length = 0;
+      clearInputEdges(this.gpRaw);
       return;
     }
 
@@ -1468,16 +1645,24 @@ export class StreetFootballEngine {
       if (b13 && (b13.pressed || b13.value > 0.35)) dz += 1;
       this.gpMoveX = dx !== 0 || dz !== 0 ? dx : ax;
       this.gpMoveZ = dx !== 0 || dz !== 0 ? dz : az;
+      this.gpRaw.moveX = this.gpMoveX;
+      this.gpRaw.moveZ = this.gpMoveZ;
 
       // Sprint: RT (7) | Jockey / Controlled Press: LT (6)
       const b6 = buttons[6];
       const b7 = buttons[7];
       this.gpPressHeld = Boolean(b6 && (b6.pressed || b6.value > 0.25));
       this.gpSprint = Boolean(b7 && (b7.pressed || b7.value > 0.25));
+      this.gpRaw.pressHeld = this.gpPressHeld;
+      this.gpRaw.sprint = this.gpSprint;
 
-      // Separate attacking vs defending face buttons so shooting never triggers a slide
-      const hero = this.players[this.controlledIdx];
-      const hasHomeBall = Boolean(hero && this.owner === hero);
+      // In Local Versus, isolate gamepad edges and possession checks to its assigned team
+      const gpTarget = this.localVersus.enabled ? this.gpRaw : this.touchInput;
+      const gpTeam: 'home' | 'away' = this.localVersus.enabled
+        ? (this.localVersus.awayInput === 'gamepad' ? 'away' : 'home')
+        : 'home';
+      const hero = this.players[gpTeam === 'away' ? this.awayControlledIdx : this.controlledIdx];
+      const hasGpBall = Boolean(hero && this.owner === hero);
       const b1 = buttons[1]; // B
       const b2 = buttons[2]; // X
       const bDown = Boolean(b1 && (b1.pressed || b1.value > 0.35));
@@ -1485,21 +1670,28 @@ export class StreetFootballEngine {
       const bJust = bDown && !this.gpPrevButtons[1];
       const xJust = xDown && !this.gpPrevButtons[2];
 
-      if (hasHomeBall) {
+      if (hasGpBall) {
         // Attacking: B or X preserves hold-to-charge shooting
         this.gpShootHeld = bDown || xDown;
+        this.gpRaw.shootHeld = this.gpShootHeld;
       } else {
         // Defending: B = Standing Tackle, X = Slide Tackle (edge-triggered, no hold carryover)
         this.gpShootHeld = false;
-        if (bJust) this.touchInput.tacklePressed = true;
-        if (xJust) this.touchInput.slidePressed = true;
+        this.gpRaw.shootHeld = false;
+        if (this.localVersus.enabled) {
+          if (bJust) this.gpRaw.tacklePressed = true;
+          if (xJust) this.gpRaw.slidePressed = true;
+        } else {
+          if (bJust) this.touchInput.tacklePressed = true;
+          if (xJust) this.touchInput.slidePressed = true;
+        }
       }
 
       // Pass / Switch: A (0)
       const b0 = buttons[0];
       const aDown = Boolean(b0 && (b0.pressed || b0.value > 0.35));
       if (aDown && !this.gpPrevButtons[0]) {
-        this.touchInput.passPressed = true;
+        gpTarget.passPressed = true;
       }
 
       // Skill Move (Roulette burst): Y (3), RB (5), or LB (4)
@@ -1510,7 +1702,7 @@ export class StreetFootballEngine {
       const lbJust = Boolean(b4 && (b4.pressed || b4.value > 0.35)) && !this.gpPrevButtons[4];
       const rbJust = Boolean(b5 && (b5.pressed || b5.value > 0.35)) && !this.gpPrevButtons[5];
       if (yJust || rbJust || lbJust) {
-        this.touchInput.skillPressed = true;
+        gpTarget.skillPressed = true;
       }
     }
 
@@ -1554,6 +1746,261 @@ export class StreetFootballEngine {
       (hasHomeBall && this.keys.has('KeyX'));
 
     return { mx, mz, sprint, pressHeld, shootHeld };
+  }
+
+  /** Builds an isolated per-device InputState snapshot in Local Versus (zero allocations). */
+  private getDeviceInputSnapshot(device: LocalInputDevice, team: 'home' | 'away', out: InputState): InputState {
+    if (device === 'gamepad') {
+      return copyInputState(out, this.gpRaw);
+    }
+    if (device === 'touch') {
+      copyInputState(out, this.touchInput);
+      const mag = Math.hypot(out.moveX, out.moveZ);
+      out.moveX = getNormalizedMovementComponent(out.moveX, mag);
+      out.moveZ = getNormalizedMovementComponent(out.moveZ, mag);
+      return out;
+    }
+    // Keyboard device isolated to its assigned team
+    copyInputState(out, this.kbRaw);
+    let mx = 0;
+    let mz = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
+    const mag = Math.hypot(mx, mz);
+    out.moveX = getNormalizedMovementComponent(mx, mag);
+    out.moveZ = getNormalizedMovementComponent(mz, mag);
+    out.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    out.pressHeld = this.keys.has('KeyF');
+    const controlled = this.players[team === 'away' ? this.awayControlledIdx : this.controlledIdx];
+    const hasTeamBall = Boolean(controlled && this.owner === controlled);
+    out.shootHeld =
+      this.keys.has('Space') ||
+      this.keys.has('KeyK') ||
+      (hasTeamBall && this.keys.has('KeyX'));
+    return out;
+  }
+
+  private updateTeamUserInput(dt: number, team: 'home' | 'away', input: InputState) {
+    const hero = this.players[team === 'away' ? this.awayControlledIdx : this.controlledIdx];
+    if (!hero || hero.team !== team) return;
+
+    const { moveX: mx, moveZ: mz, sprint, pressHeld, shootHeld } = input;
+    const hasBall = this.owner === hero;
+
+    if (hasBall && hero.receiverState !== 'controlled' && hero.receiverState !== 'normal') {
+      hero.receiverState = 'controlled';
+      hero.receiveAssistTimer = 0;
+      hero.receiveAssistDuration = 0;
+    }
+
+    if (hero.stunTimer <= 0 && hero.tackleTimer <= 0) {
+      const pass = this.activePass;
+      const isActivePassReceiver = Boolean(
+        !hasBall && pass && !pass.deflected && !pass.abandoned && pass.receiver === hero,
+      );
+
+      let effMx = mx;
+      let effMz = mz;
+      let receptionSpeedCap = 1.0;
+      let isJockeying = false;
+      let faceBall = false;
+
+      if (isActivePassReceiver && pass) {
+        if (hero.receiveAssistTimer > 0) {
+          hero.receiveAssistTimer = Math.max(0, hero.receiveAssistTimer - dt);
+        }
+        const ballDist = Math.hypot(this.bx - hero.x, this.bz - hero.z);
+        const inMag = Math.hypot(mx, mz);
+
+        let deliberateOverride = false;
+        if (inMag > 0.75) {
+          if (pass.hasPassInput) {
+            const passDot = (mx * pass.passInputX + mz * pass.passInputZ) / inMag;
+            if (passDot < 0.55) deliberateOverride = true;
+          } else {
+            const toBallX = (this.bx - hero.x) / (ballDist || 1);
+            const toBallZ = (this.bz - hero.z) / (ballDist || 1);
+            const ballDot = (mx * toBallX + mz * toBallZ) / inMag;
+            if (ballDot < -0.25) deliberateOverride = true;
+          }
+        }
+
+        if (deliberateOverride) {
+          pass.abandoned = true;
+          hero.receiverState = 'normal';
+          hero.receiveAssistTimer = 0;
+          hero.receiveAssistDuration = 0;
+        } else {
+          hero.receiverState = ballDist < 3.6 ? 'receiving' : 'anticipating';
+          const intercept = this.computePassInterceptPoint(hero);
+          const ix = intercept.x - hero.x;
+          const iz = intercept.z - hero.z;
+          const iDist = Math.hypot(ix, iz);
+          const ax = iDist > 0.22 ? ix / iDist : 0;
+          const az = iDist > 0.22 ? iz / iDist : 0;
+          const handoverRatio = hero.receiveAssistDuration > 0.001
+            ? hero.receiveAssistTimer / hero.receiveAssistDuration
+            : 0;
+          const flightWeight = ballDist < 3.6
+            ? THREE.MathUtils.lerp(0.92, 0.72, THREE.MathUtils.clamp((ballDist - 0.8) / 2.8, 0, 1))
+            : 0.74;
+          const assistWeight = Math.max(handoverRatio * 0.90, flightWeight);
+          effMx = THREE.MathUtils.lerp(mx, ax, assistWeight);
+          effMz = THREE.MathUtils.lerp(mz, az, assistWeight);
+          if (iDist <= 0.38 && !pass.isThroughBall) receptionSpeedCap = 0.25;
+          else if (intercept.proj > 0.4 && !pass.isThroughBall) receptionSpeedCap = ballDist < 4.5 ? 0.68 : 0.78;
+          else if (pass.isThroughBall && iDist <= 0.5 && ballDist > 2.2) receptionSpeedCap = 0.65;
+          if (ballDist < 5.0) faceBall = true;
+        }
+      } else if (!hasBall && hero.receiverState !== 'normal') {
+        hero.receiverState = 'normal';
+        hero.receiveAssistTimer = 0;
+        hero.receiveAssistDuration = 0;
+      }
+
+      if (!hasBall && !isActivePassReceiver && pressHeld) {
+        isJockeying = true;
+        faceBall = true;
+        const oppTeam = team === 'away' ? 'home' : 'away';
+        const focusX = this.owner && this.owner.team === oppTeam ? this.owner.x : this.bx;
+        const focusZ = this.owner && this.owner.team === oppTeam ? this.owner.z : this.bz;
+        computeJockeySpot(_jockeySpotOut, team, this.halfW, this.halfH, focusX, focusZ, 1.45);
+        const toSpotX = _jockeySpotOut.x - hero.x;
+        const toSpotZ = _jockeySpotOut.z - hero.z;
+        const spotDist = Math.hypot(toSpotX, toSpotZ);
+        const autoX = spotDist > 0.16 ? toSpotX / spotDist : 0;
+        const autoZ = spotDist > 0.16 ? toSpotZ / spotDist : 0;
+        const inMag = Math.hypot(mx, mz);
+        if (spotDist <= 0.42 && inMag <= 0.15) {
+          effMx = 0;
+          effMz = 0;
+        } else {
+          const steerWeight = inMag > 0.15 ? 0.55 : 0;
+          effMx = THREE.MathUtils.lerp(autoX, mx, steerWeight);
+          effMz = THREE.MathUtils.lerp(autoZ, mz, steerWeight);
+          receptionSpeedCap = Math.min(receptionSpeedCap, THREE.MathUtils.clamp(spotDist / 0.85, 0.35, 1.0));
+          if (inMag > 0.15) receptionSpeedCap = Math.max(receptionSpeedCap, 0.85);
+        }
+      }
+
+      const baseSpeed = (isJockeying ? 7.75 : 7.35) * hero.speedMult;
+      const effMag = Math.hypot(effMx, effMz);
+      const isSprinting =
+        sprint &&
+        !isJockeying &&
+        hero.stamina > 6 &&
+        receptionSpeedCap >= 0.9 &&
+        (Math.abs(effMx) > 0.1 || Math.abs(effMz) > 0.1);
+      const recoveryMult = hero.tackleRecoveryTimer > 0 ? 0.78 : 1.0;
+      const jockeyMult = isJockeying ? 0.72 : 1.0;
+      const turnSeverity = getTurnSeverity(hero.vx, hero.vz, effMx, effMz);
+      const speed = getControlledMoveSpeed(
+        baseSpeed,
+        isSprinting,
+        hasBall,
+        recoveryMult,
+        jockeyMult,
+        receptionSpeedCap,
+        turnSeverity,
+      );
+
+      if (effMag > 0.05) {
+        const nx = getNormalizedMovementComponent(effMx, effMag);
+        const nz = getNormalizedMovementComponent(effMz, effMag);
+        const tx = getMovementVelocityComponent(effMx, effMag, speed);
+        const tz = getMovementVelocityComponent(effMz, effMag, speed);
+        const dotDir = hero.vx * tx + hero.vz * tz;
+        const accelLambda = getMovementAccelerationLambda(
+          false,
+          isJockeying,
+          isActivePassReceiver,
+          isSprinting,
+          hasBall,
+          hero.tackleRecoveryTimer > 0,
+          dotDir < 0,
+          turnSeverity,
+        );
+        if (hasBall && turnSeverity > 0.42 && Math.hypot(hero.vx, hero.vz) > 1.8) {
+          hero.cutBackTimer = Math.max(hero.cutBackTimer, 0.12);
+        }
+        hero.vx = dampMovementVelocity(hero.vx, tx, accelLambda, dt);
+        hero.vz = dampMovementVelocity(hero.vz, tz, accelLambda, dt);
+        const targetFacing = faceBall
+          ? Math.atan2(this.bx - hero.x, this.bz - hero.z)
+          : Math.atan2(nx, nz);
+        const facingLambda = isJockeying || isActivePassReceiver
+          ? 18
+          : isSprinting
+            ? 13.5 - turnSeverity * 2
+            : 18 - turnSeverity;
+        hero.facing = this.dampAngle(hero.facing, targetFacing, facingLambda, dt);
+        hero.stamina = isSprinting
+          ? Math.max(0, hero.stamina - 24 * dt)
+          : Math.min(100, hero.stamina + 18 * dt);
+      } else {
+        const stopLambda = getMovementDecelerationLambda(false, isJockeying, isActivePassReceiver, hasBall);
+        hero.vx = dampMovementVelocity(hero.vx, 0, stopLambda, dt);
+        hero.vz = dampMovementVelocity(hero.vz, 0, stopLambda, dt);
+        if (faceBall) {
+          hero.facing = this.dampAngle(hero.facing, Math.atan2(this.bx - hero.x, this.bz - hero.z), 18, dt);
+        }
+        hero.stamina = Math.min(100, hero.stamina + 26 * dt);
+      }
+    }
+
+    if (input.skillPressed && hero.skillCooldown <= 0 && hero.stunTimer <= 0) {
+      const dirX = Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1 ? mx : Math.sin(hero.facing);
+      const dirZ = Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1 ? mz : Math.cos(hero.facing);
+      hero.vx = dirX * 14.8;
+      hero.vz = dirZ * 14.8;
+      hero.skillTimer = 0.34;
+      hero.skillCooldown = 1.6;
+      hero.stamina = Math.max(0, hero.stamina - 15);
+      soundEngine.skill();
+      this.spawnParticles(hero.x, 0.3, hero.z, 12, _goldColor, 4.2, 0.45);
+      if (hasBall && team === 'home') {
+        this.playerTricks++;
+        this.trickStreak++;
+      }
+    }
+
+    if (input.switchPressed) {
+      this.switchToClosestTeamPlayer(team);
+    } else if (input.passPressed) {
+      if (hasBall) {
+        this.performPass(hero, mx, mz);
+      } else {
+        this.switchToClosestTeamPlayer(team);
+      }
+    }
+
+    let charge = team === 'away' ? this.awayShotCharge : this.shotCharge;
+    const wasHeld = team === 'away' ? this.awayWasShootHeld : this.wasShootHeld;
+    if (hasBall) {
+      if (shootHeld) {
+        const seed = !wasHeld ? Math.max(charge, 0.021) : charge;
+        charge = Math.min(1, seed + dt * 1.45);
+      } else if (wasHeld && charge >= 0.02) {
+        this.performShot(hero, charge, mx, mz);
+        charge = 0;
+      }
+    } else {
+      charge = 0;
+      if (input.slidePressed) {
+        this.performSlideTackle(hero, mx, mz);
+      } else if ((shootHeld && !wasHeld) || input.tacklePressed) {
+        this.performTackle(hero, mx, mz);
+      }
+    }
+    if (team === 'away') {
+      this.awayShotCharge = charge;
+      this.awayWasShootHeld = shootHeld;
+    } else {
+      this.shotCharge = charge;
+      this.wasShootHeld = shootHeld;
+    }
   }
 
   private updateUserInput(dt: number) {
@@ -1854,19 +2301,13 @@ export class StreetFootballEngine {
       const dx = m.x - passer.x;
       const dz = m.z - passer.z;
       const dist = Math.hypot(dx, dz) || 1;
-      const dot = (dx * dirX + dz * dirZ) / dist;
 
-      // Mild bonus if receiver is moving forward / in rhythm with the aimed direction
-      const mSpeed = Math.hypot(m.vx, m.vz);
-      const moveBonus =
-        mSpeed > 1.2 ? ((m.vx * dirX + m.vz * dirZ) / mSpeed) * 0.12 : 0;
-
-      // Passing lane obstruction penalty (-0.25 per opponent occupying the lane, mild cap)
+      // Continuous passing-lane obstruction penalty (closer blockers penalize more)
       let lanePenalty = 0;
       for (let i = 0; i < pLen; i++) {
         const opp = players[i];
         if (opp.team === passer.team || opp.role === 'keeper') continue;
-        const { dist: laneDist, t } = this.pointToSegmentDist(
+        lanePenalty += computeLaneObstructionPenalty(
           opp.x,
           opp.z,
           passer.x,
@@ -1874,14 +2315,19 @@ export class StreetFootballEngine {
           m.x,
           m.z,
         );
-        if (t > 0.12 && t < 0.90 && laneDist < 0.95) {
-          lanePenalty += 0.25;
-        }
       }
-      if (lanePenalty > 0.5) lanePenalty = 0.5;
 
-      // Blend aim alignment, movement, lane clarity, and sensible distance
-      const score = dot * 1.4 + moveBonus - Math.max(0, dist - 12) * 0.04 - lanePenalty;
+      // Blend directional alignment, rhythm, crowd guard, lane clarity, and distance
+      const score = computePassCandidateScore({
+        dirX,
+        dirZ,
+        dx,
+        dz,
+        dist,
+        moveVx: m.vx,
+        moveVz: m.vz,
+        lanePenalty,
+      });
       if (score > bestScore) {
         bestScore = score;
         target = m;
@@ -1945,14 +2391,13 @@ export class StreetFootballEngine {
 
   private performPass(passer: SimPlayer, mx: number, mz: number) {
     const target = this.findPassTarget(passer, mx, mz);
-    const maxPassSpeed = this.teamSize === 5 ? 21.5 : 20.0;
 
-    // Initial distance & speed estimate to compute travel-time lead
+    // Initial distance & progressive speed estimate to compute travel-time lead
     const rawDx = target.x - this.bx;
     const rawDz = target.z - this.bz;
     const rawDist = Math.hypot(rawDx, rawDz) || 1;
-    const estSpeed = THREE.MathUtils.clamp(rawDist * 1.55 + 3.2, 8.8, maxPassSpeed);
-    const estimatedFlight = rawDist / estSpeed;
+    const estTraj = computePassTrajectory(_passTrajOut, rawDist, this.teamSize);
+    const estimatedFlight = rawDist / estTraj.speed;
 
     // Detect moving through-ball targets so receivers run into open space in stride
     const recSpeed = Math.hypot(target.vx, target.vz);
@@ -1980,13 +2425,9 @@ export class StreetFootballEngine {
     const dx = aimX - this.bx;
     const dz = aimZ - this.bz;
     const dist = Math.hypot(dx, dz) || 1;
-    const speed = THREE.MathUtils.clamp(dist * 1.55 + 3.2, 8.8, maxPassSpeed);
-
-    // Crisp turf loft on short passes, slightly higher gentle arc on longer balls
-    const bvy =
-      dist < 10
-        ? 0.22 + dist * 0.025
-        : Math.min(1.35, 0.47 + (dist - 10) * 0.065);
+    const traj = computePassTrajectory(_passTrajOut, dist, this.teamSize);
+    const speed = traj.speed;
+    const bvy = traj.bvy;
 
     this.clearPassState();
     this.owner = null;
@@ -2032,10 +2473,17 @@ export class StreetFootballEngine {
     this.bvy = bvy;
     this.bSpinY = 0;
     passer.kickAnim = 0.26;
+    passer.kickDuration = 0.26;
+    passer.kickType = 'pass';
+    passer.kickStrength = THREE.MathUtils.clamp(dist / 16, 0.25, 1.0);
     passer.facing = Math.atan2(dx, dz);
+    const pCosF = Math.cos(passer.facing);
+    const pSinF = Math.sin(passer.facing);
+    const pLocalBallX = (this.bx - passer.x) * pCosF - (this.bz - passer.z) * pSinF;
+    passer.kickSide = pLocalBallX >= -0.02 ? 1 : -1;
     soundEngine.pass();
 
-    if (passer.team === 'home' && target.role !== 'keeper') {
+    if ((passer.team === 'home' || this.localVersus.enabled) && target.role !== 'keeper') {
       this.requestAutoSwitch(target, true);
     }
   }
@@ -2114,22 +2562,22 @@ export class StreetFootballEngine {
   }
 
   private performShot(shooter: SimPlayer, charge: number, _mx: number, mz: number) {
-    const c = THREE.MathUtils.clamp(charge, 0.02, 1);
+    const c = clampShotCharge(charge);
     const goalX = shooter.team === 'home' ? this.halfW : -this.halfW;
 
-    // Analog directional aiming with small deadzone and gentle neutral auto-aim opposite keeper
-    let targetZ = 0;
-    const aimDeadzone = 0.12;
-    if (Math.abs(mz) > aimDeadzone) {
-      const clampedMz = THREE.MathUtils.clamp(mz, -1, 1);
-      const scaled = Math.sign(clampedMz) * ((Math.abs(clampedMz) - aimDeadzone) / (1 - aimDeadzone));
-      targetZ = scaled * (this.goalHalfWidth * 0.80);
-    } else {
-      const oppKeeper = this.players.find((p) => p.team !== shooter.team && p.role === 'keeper');
-      if (oppKeeper) {
-        targetZ = oppKeeper.z > 0 ? -(this.goalHalfWidth * 0.58) : this.goalHalfWidth * 0.58;
+    let oppKeeperZ = 0;
+    let hasKeeper = false;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.team !== shooter.team && p.role === 'keeper') {
+        oppKeeperZ = p.z;
+        hasKeeper = true;
+        break;
       }
     }
+
+    // Analog directional aiming with small deadzone and gentle neutral auto-aim opposite keeper
+    const targetZ = computeShotTargetZ(mz, this.goalHalfWidth, oppKeeperZ, hasKeeper);
 
     const dx = goalX - this.bx;
     const dz = targetZ - this.bz;
@@ -2137,32 +2585,34 @@ export class StreetFootballEngine {
     const baseDirX = dx / dist;
     const baseDirZ = dz / dist;
 
-    // Preserve existing power curve scaled proportionally for 3v3 & 5v5 pitches
-    const powerBase = this.teamSize === 5 ? 16.8 : 16.2;
-    const powerRange = this.teamSize === 5 ? 17.2 : 16.5;
-    const power = powerBase + c * powerRange;
-
-    // Varied vertical trajectory scaled by goal height with smooth close-range dampening
-    const closeT = THREE.MathUtils.clamp((dist - 5.0) / 3.0, 0, 1);
-    const closeScale = THREE.MathUtils.lerp(0.72, 1.0, closeT * closeT * (3 - 2 * closeT));
-    const baseLoft = (1.4 + c * 6.4) * (this.goalHeight / 2.3) * closeScale;
+    // Progressive power curve (3v3 & 5v5), modest running-momentum bonus, and crossbar-safe loft
+    computeShotTrajectory(_shotTrajOut, {
+      charge: c,
+      dist,
+      teamSize: this.teamSize,
+      goalHeight: this.goalHeight,
+      shooterVx: shooter.vx,
+      shooterVz: shooter.vz,
+      baseDirX,
+      baseDirZ,
+    });
+    const power = _shotTrajOut.power;
+    const baseLoft = _shotTrajOut.baseLoft;
 
     // Modest balance-based accuracy spread (sharp when set & facing goal; mild error off-balance)
     const fx = Math.sin(shooter.facing);
     const fz = Math.cos(shooter.facing);
     const facingDot = fx * baseDirX + fz * baseDirZ;
-    const facingPenalty = Math.max(0, 1 - facingDot) * 0.024;
     const pSpeed = Math.hypot(shooter.vx, shooter.vz);
     const latSpeed = Math.abs(-baseDirZ * shooter.vx + baseDirX * shooter.vz);
-    const latPenalty = THREE.MathUtils.clamp((latSpeed - 2.0) / 8.5, 0, 1) * 0.026;
-    const sprintPenalty = pSpeed > 8.5 ? 0.008 : 0;
-    const turnPenalty = shooter.cutBackTimer > 0 ? 0.022 : 0;
-    const anglePenalty = Math.max(0, Math.abs(baseDirZ) - 0.35) * 0.020;
-    const chargePenalty = c * 0.010;
-    const spreadRad = Math.min(
-      0.084,
-      0.008 + facingPenalty + latPenalty + sprintPenalty + turnPenalty + anglePenalty + chargePenalty,
-    );
+    const spreadRad = computeShotSpread({
+      charge: c,
+      facingDot,
+      latSpeed,
+      playerSpeed: pSpeed,
+      isCutBack: shooter.cutBackTimer > 0,
+      baseDirZ,
+    });
 
     const aimOffset = (Math.random() - 0.5) * 2 * spreadRad;
     const cosA = Math.cos(aimOffset);
@@ -2174,17 +2624,13 @@ export class StreetFootballEngine {
     const loft = Math.max(0.75, baseLoft + loftJitter);
 
     // Distinct, restrained Magnus spin profiles: low-driven, medium placed, and powerful curling
-    let spinMag: number;
-    if (c < 0.30) {
-      spinMag = THREE.MathUtils.lerp(0.35, 0.70, (c - 0.02) / 0.28);
-    } else if (c < 0.68) {
-      spinMag = THREE.MathUtils.lerp(0.75, 1.45, (c - 0.30) / 0.38);
-    } else {
-      spinMag = THREE.MathUtils.lerp(1.45, 2.25, (c - 0.68) / 0.32);
-    }
-    const cornerSign = Math.abs(targetZ) > 0.15 ? (targetZ > 0 ? -1 : 1) : (shooter.z >= 0 ? 1 : -1);
-    const stickBias = Math.abs(mz) > aimDeadzone ? THREE.MathUtils.clamp(-mz * 0.20, -0.20, 0.20) : 0;
-    const spinY = (cornerSign * spinMag + stickBias) * (shooter.team === 'home' ? 1 : -1);
+    const spinY = computeShotSpin({
+      charge: c,
+      mz,
+      targetZ,
+      shooterZ: shooter.z,
+      shooterTeam: shooter.team,
+    });
 
     this.owner = null;
     this.clearPassState();
@@ -2198,7 +2644,14 @@ export class StreetFootballEngine {
     this.bvy = loft;
     this.bSpinY = spinY;
     shooter.kickAnim = 0.34;
+    shooter.kickDuration = 0.34;
+    shooter.kickType = 'shot';
+    shooter.kickStrength = c;
     shooter.facing = Math.atan2(dirX, dirZ);
+    const sCosF = Math.cos(shooter.facing);
+    const sSinF = Math.sin(shooter.facing);
+    const sLocalBallX = (this.bx - shooter.x) * sCosF - (this.bz - shooter.z) * sSinF;
+    shooter.kickSide = sLocalBallX >= -0.02 ? 1 : -1;
 
     if (shooter.team === 'home') {
       this.pendingHomeShot = {
@@ -2277,18 +2730,26 @@ export class StreetFootballEngine {
 
   /** Stabilises automatic switching with a 0.22s hold window and 2.2m distance advantage threshold. */
   private requestAutoSwitch(target: SimPlayer | null, bypassHysteresis = false) {
-    if (!target || target.team !== 'home' || target.role === 'keeper') return;
+    if (!target || target.role === 'keeper') return;
+    if (target.team === 'away' && !this.localVersus.enabled) return;
+    const isAway = target.team === 'away';
     const targetIdx = this.players.indexOf(target);
     if (targetIdx < 0) return;
 
-    if (targetIdx === this.controlledIdx) {
-      if (bypassHysteresis) this.autoSwitchHoldTimer = 0.22;
+    const currentIdx = isAway ? this.awayControlledIdx : this.controlledIdx;
+    const holdTimer = isAway ? this.awayAutoSwitchHoldTimer : this.autoSwitchHoldTimer;
+
+    if (targetIdx === currentIdx) {
+      if (bypassHysteresis) {
+        if (isAway) this.awayAutoSwitchHoldTimer = 0.22;
+        else this.autoSwitchHoldTimer = 0.22;
+      }
       return;
     }
 
-    if (!bypassHysteresis && this.autoSwitchHoldTimer > 0) {
-      const current = this.players[this.controlledIdx];
-      if (current && current.team === 'home' && current.role !== 'keeper' && current.stunTimer <= 0) {
+    if (!bypassHysteresis && holdTimer > 0) {
+      const current = this.players[currentIdx];
+      if (current && current.team === target.team && current.role !== 'keeper' && current.stunTimer <= 0) {
         const currentDist = Math.hypot(current.x - this.bx, current.z - this.bz);
         const candidateDist = Math.hypot(target.x - this.bx, target.z - this.bz);
         if (currentDist - candidateDist < 2.2) {
@@ -2297,21 +2758,30 @@ export class StreetFootballEngine {
       }
     }
 
-    this.controlledIdx = targetIdx;
-    this.autoSwitchHoldTimer = 0.22;
+    if (isAway) {
+      this.awayControlledIdx = targetIdx;
+      this.awayAutoSwitchHoldTimer = 0.22;
+    } else {
+      this.controlledIdx = targetIdx;
+      this.autoSwitchHoldTimer = 0.22;
+    }
   }
 
-  private switchToClosestHomePlayer() {
-    let bestIdx = this.controlledIdx;
+  private switchToClosestTeamPlayer(team: 'home' | 'away') {
+    const isAway = team === 'away';
+    const currentIdx = isAway ? this.awayControlledIdx : this.controlledIdx;
+    let bestIdx = currentIdx;
     let bestScore = Infinity;
-    const isDefending = !this.owner || this.owner.team === 'away';
+    const oppTeam = isAway ? 'home' : 'away';
+    const isDefending = !this.owner || this.owner.team === oppTeam;
     this.players.forEach((p, i) => {
-      if (p.team === 'home' && p.role !== 'keeper' && i !== this.controlledIdx) {
+      if (p.team === team && p.role !== 'keeper' && i !== currentIdx) {
         const dist = Math.hypot(p.x - this.bx, p.z - this.bz);
         let score = dist;
         if (isDefending) {
-          // Prefer goal-side defenders positioned between attacker/ball and home goal
-          if (p.x < this.bx - 0.3) score -= 1.35;
+          // Prefer goal-side defenders positioned between attacker/ball and own goal
+          const goalSide = isAway ? p.x > this.bx + 0.3 : p.x < this.bx - 0.3;
+          if (goalSide) score -= 1.35;
           if (p.role === 'defender') score -= 0.25;
           if (p.stunTimer > 0) score += 4.0;
           if (p.tackleRecoveryTimer > 0) score += 1.8;
@@ -2323,14 +2793,23 @@ export class StreetFootballEngine {
         }
       }
     });
-    const prev = this.players[this.controlledIdx];
+    const prev = this.players[currentIdx];
     if (prev && (prev.receiverState === 'anticipating' || prev.receiverState === 'receiving')) {
       prev.receiverState = 'normal';
       prev.receiveAssistTimer = 0;
       prev.receiveAssistDuration = 0;
     }
-    this.controlledIdx = bestIdx;
-    this.autoSwitchHoldTimer = 0.22;
+    if (isAway) {
+      this.awayControlledIdx = bestIdx;
+      this.awayAutoSwitchHoldTimer = 0.22;
+    } else {
+      this.controlledIdx = bestIdx;
+      this.autoSwitchHoldTimer = 0.22;
+    }
+  }
+
+  private switchToClosestHomePlayer() {
+    this.switchToClosestTeamPlayer('home');
   }
 
   private findClosestOutfieldToBall(team: 'home' | 'away'): SimPlayer | null {
@@ -2363,8 +2842,12 @@ export class StreetFootballEngine {
     const awayPresser = this.findClosestOutfieldToBall('away');
     const shootRange = this.teamSize === 5 ? 11.8 : 10.5;
 
+    const isVersus = this.localVersus.enabled;
+    const effDiffMult = isVersus ? 1.0 : diffMult;
+
     this.players.forEach((p, i) => {
       if (p.team === 'home' && i === this.controlledIdx) return;
+      if (isVersus && p.team === 'away' && i === this.awayControlledIdx) return;
       if (p.stunTimer > 0 || p.tackleTimer > 0) return;
 
       const attackDir = p.team === 'home' ? 1 : -1;
@@ -2374,7 +2857,7 @@ export class StreetFootballEngine {
 
       let targetX = p.homeX;
       let targetZ = p.homeZ;
-      let speed = (p.team === 'away' ? 6.85 * diffMult : 6.85) * p.speedMult;
+      let speed = (p.team === 'away' ? 6.85 * effDiffMult : 6.85) * p.speedMult;
 
       if (p.role === 'keeper') {
         // Keep goalkeeper aligned with shot angle; modestly narrow central 1v1s
@@ -2418,10 +2901,37 @@ export class StreetFootballEngine {
         targetZ = THREE.MathUtils.clamp(p.z * 0.42, -2.2, 2.2);
         speed *= 0.91;
 
-        // Shoot when in range!
+        // Shoot when in range with an unblocked lane and realistic angle
         if (distToGoal < shootRange && Math.random() < dt * (p.team === 'away' ? 1.5 * diffMult : 0.9)) {
-          this.performShot(p, 0.45 + Math.random() * 0.42, attackDir, Math.random() * 2 - 1);
-          return;
+          let isBlocked = false;
+          let oppKeeperZ = 0;
+          for (let i = 0; i < this.players.length; i++) {
+            const other = this.players[i];
+            if (other.team === p.team) continue;
+            if (other.role === 'keeper') {
+              oppKeeperZ = other.z;
+              continue;
+            }
+            const seg = this.pointToSegmentDist(other.x, other.z, p.x, p.z, oppGoalX, 0);
+            if (seg.t > 0.02 && seg.t < 0.92 && seg.dist < 0.72 && Math.hypot(other.x - p.x, other.z - p.z) < 2.6) {
+              isBlocked = true;
+              break;
+            }
+          }
+          const decision = evaluateAIShotOpportunity({
+            distToGoal,
+            shootRange,
+            absDxToGoal: Math.abs(oppGoalX - p.x),
+            isBlocked,
+            oppKeeperZ,
+            goalHalfWidth: this.goalHalfWidth,
+            difficulty: p.team === 'away' ? this.config.difficulty : 'regular',
+            aimNoise: Math.random() * 2 - 1,
+          });
+          if (decision.allowed) {
+            this.performShot(p, decision.charge, attackDir, decision.aimMz);
+            return;
+          }
         }
         // Pass if pressured
         const nearestOpp = this.findNearestOpponent(p);
@@ -2459,9 +2969,21 @@ export class StreetFootballEngine {
           targetZ = this.bz * 0.28 + p.laneBias * 2.0;
         }
 
-        // Open-lane nudge: drift slightly away if a defender blocks the line to ball carrier
+        // Open-lane & spacing nudge: keep passing triangles open when carrier shifts side or a defender blocks the lane
         const carrier = this.owner;
         if (carrier) {
+          const spaced = nudgeSupportTarget(
+            _supportTargetOut,
+            targetX,
+            targetZ,
+            carrier.x,
+            carrier.z,
+            this.halfW,
+            this.halfH,
+          );
+          targetX = spaced.x;
+          targetZ = spaced.z;
+
           for (let j = 0; j < this.players.length; j++) {
             const opp = this.players[j];
             if (opp.team === p.team || opp.role === 'keeper') continue;
@@ -2476,7 +2998,7 @@ export class StreetFootballEngine {
             if (t > 0.15 && t < 0.88 && laneDist < 1.15) {
               const shiftSign = targetZ >= opp.z ? 1 : -1;
               targetZ = THREE.MathUtils.clamp(
-                targetZ + shiftSign * 1.4,
+                targetZ + shiftSign * 1.45,
                 -this.halfH + 1.25,
                 this.halfH - 1.25,
               );
@@ -2682,7 +3204,7 @@ export class StreetFootballEngine {
       this.lastTouchPlayer = player;
       this.interceptIgnorePlayer = player;
       this.interceptIgnoreTimer = 0.24;
-      this.activePass = null;
+      this.clearPassState();
       if (this.pendingHomeShot && !this.pendingHomeShot.counted && this.bvx > 1.5) {
         this.pendingHomeShot.predictedOnTarget = this.predictShotOnTarget(
           this.bx,
@@ -2709,42 +3231,20 @@ export class StreetFootballEngine {
       return true;
     }
 
-    const fx = Math.sin(player.facing);
-    const fz = Math.cos(player.facing);
-    const align = (this.bvx * fx + this.bvz * fz) / inSpeed;
-    const pSpeed = Math.hypot(player.vx, player.vz);
-    const isDifficult = this.by > 0.65 || inSpeed > 15.5 || align < -0.25;
+    const touch = computeFirstTouch(
+      _firstTouchOut,
+      this.bvx,
+      this.bvz,
+      this.by,
+      player.vx,
+      player.vz,
+      player.facing,
+    );
 
-    const cushionDist = isDifficult
-      ? THREE.MathUtils.clamp(
-          0.68 + Math.max(0, inSpeed - 12) * 0.022 + (this.by > 0.65 ? 0.08 : 0),
-          0.68,
-          0.95,
-        )
-      : THREE.MathUtils.clamp(0.38 + (inSpeed - 4.2) * 0.012, 0.38, 0.52);
-
-    const duration = THREE.MathUtils.clamp(0.12 + (inSpeed - 4.2) * 0.008, 0.12, 0.28);
-
-    // Direction: clean traps knock into desired stride; tough traps retain ball momentum
-    const moveDirX = pSpeed > 1.2 ? player.vx / pSpeed : fx;
-    const moveDirZ = pSpeed > 1.2 ? player.vz / pSpeed : fz;
-    const ballDirX = this.bvx / inSpeed;
-    const ballDirZ = this.bvz / inSpeed;
-
-    let dirX = moveDirX;
-    let dirZ = moveDirZ;
-    if (isDifficult) {
-      dirX = ballDirX * 0.55 + moveDirX * 0.45;
-      dirZ = ballDirZ * 0.55 + moveDirZ * 0.45;
-      const dLen = Math.hypot(dirX, dirZ) || 1;
-      dirX /= dLen;
-      dirZ /= dLen;
-    }
-
-    player.touchOffX = dirX * cushionDist;
-    player.touchOffZ = dirZ * cushionDist;
-    player.firstTouchTimer = duration;
-    player.firstTouchDuration = duration;
+    player.touchOffX = touch.offX;
+    player.touchOffZ = touch.offZ;
+    player.firstTouchTimer = touch.duration;
+    player.firstTouchDuration = touch.duration;
 
     if (inSpeed > 11) {
       this.spawnParticles(this.bx, Math.max(0.15, this.by * 0.5), this.bz, 4, _turfColor, 2.2, 0.25);
@@ -2991,8 +3491,20 @@ export class StreetFootballEngine {
       tx = THREE.MathUtils.clamp(tx, -this.halfW + this.ballRadius, this.halfW - this.ballRadius);
       tz = THREE.MathUtils.clamp(tz, -this.halfH + this.ballRadius, this.halfH - this.ballRadius);
 
-      this.bx = THREE.MathUtils.damp(this.bx, tx, tetherLambda, dt);
-      this.bz = THREE.MathUtils.damp(this.bz, tz, tetherLambda, dt);
+      // Velocity feed-forward prevents sprint lag behind toes while preserving inertia on turns & first touches
+      const feedForward = getDribbleFeedForward(o.cutBackTimer > 0, o.firstTouchTimer > 0);
+      const ffX = this.bx + o.vx * dt * feedForward;
+      const ffZ = this.bz + o.vz * dt * feedForward;
+      this.bx = THREE.MathUtils.clamp(
+        THREE.MathUtils.damp(ffX, tx, tetherLambda, dt),
+        -this.halfW + this.ballRadius,
+        this.halfW - this.ballRadius,
+      );
+      this.bz = THREE.MathUtils.clamp(
+        THREE.MathUtils.damp(ffZ, tz, tetherLambda, dt),
+        -this.halfH + this.ballRadius,
+        this.halfH - this.ballRadius,
+      );
       const targetY = o.role === 'keeper' && o.keeperHoldTimer > 0 ? 0.92 : this.ballRadius;
       this.by = THREE.MathUtils.damp(this.by, targetY, yLambda, dt);
       this.bvx = o.vx;
@@ -3011,13 +3523,24 @@ export class StreetFootballEngine {
       const pass = this.activePass;
       let interceptor: SimPlayer | null = null;
       const isStreet3v3 = this.config.mode === 'street' && this.teamSize === 3;
-      let bestInterceptDist = isStreet3v3 ? 0.68 : 0.76;
+      const baseInterceptRadius = isStreet3v3 ? 0.68 : 0.76;
+      let bestInterceptDist = baseInterceptRadius;
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[i];
         if (p.team === pass.team || p.role === 'keeper' || p.stunTimer > 0) continue;
         if (p === this.lastKicker && this.lastKickerIgnore > 0) continue;
         if (p === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) continue;
 
+        const eligibleRadius = getInterceptionEligibilityRadius(
+          baseInterceptRadius,
+          p.tackleRecoveryTimer,
+          ballSpeed,
+          this.bvx,
+          this.bvz,
+          p.facing,
+          p.vx,
+          p.vz,
+        );
         const { dist: sweptDist } = this.pointToSegmentDist(
           p.x,
           p.z,
@@ -3026,7 +3549,7 @@ export class StreetFootballEngine {
           this.bx,
           this.bz,
         );
-        if (sweptDist < bestInterceptDist) {
+        if (sweptDist < eligibleRadius && sweptDist < bestInterceptDist) {
           bestInterceptDist = sweptDist;
           interceptor = p;
         }
@@ -3117,7 +3640,7 @@ export class StreetFootballEngine {
         if (picked.role === 'keeper') {
           picked.keeperHoldTimer = 0.45;
         }
-        if (picked.team === 'home' && picked.role !== 'keeper') {
+        if ((picked.team === 'home' || this.localVersus.enabled) && picked.role !== 'keeper') {
           this.requestAutoSwitch(picked, true);
         } else if (prevPassTeam === 'home' && picked.team === 'away') {
           // Opponent won a home pass via loose pickup: stabilise switch to nearest home outfielder
@@ -3200,7 +3723,7 @@ export class StreetFootballEngine {
       const latRatio = THREE.MathUtils.clamp(latDist / maxLatReach, 0, 1);
       const heightRatio = THREE.MathUtils.clamp((hitY - 0.45) / Math.max(0.5, this.goalHeight - 0.45), 0, 1);
       const saveChance = calculateGoalkeeperSaveProbability({
-        difficulty: this.config.difficulty,
+        difficulty: this.localVersus.enabled ? 'regular' : this.config.difficulty,
         keeperTeam: gk.team,
         latRatio,
         heightRatio,
@@ -3539,6 +4062,7 @@ export class StreetFootballEngine {
       isTournamentFinal: isCupFinal,
       wonCup: won && isCupFinal,
       lastGoalMinute: this.lastGoalMinute,
+      isLocalVersus: this.localVersus.enabled,
     });
     this.pushHUD();
   }
@@ -3550,88 +4074,91 @@ export class StreetFootballEngine {
       p.rig.root.rotation.y = p.facing;
 
       const speed = Math.hypot(p.vx, p.vz);
-      if (p.skillTimer > 0) {
-        // Dramatic roulette spin!
-        p.rig.body.rotation.y += dt * 19;
-        p.rig.body.position.y = Math.sin((p.skillTimer / 0.34) * Math.PI) * 0.25;
-      } else {
-        p.rig.body.rotation.y = THREE.MathUtils.damp(p.rig.body.rotation.y, 0, 14, dt);
-        p.rig.body.position.y = 0;
-      }
+      const isHomeControlled = p.team === 'home' && idx === this.controlledIdx && this.phase === 'playing';
+      const isAwayControlled = this.localVersus.enabled && p.team === 'away' && idx === this.awayControlledIdx && this.phase === 'playing';
+      const isControlled = isHomeControlled || isAwayControlled;
+      const activeCharge = isAwayControlled ? this.awayShotCharge : this.shotCharge;
+      const activePressHeld = isAwayControlled ? this.awayCtxInput.pressHeld : (this.localVersus.enabled ? this.homeCtxInput.pressHeld : this.touchInput.pressHeld);
+      const cosF = Math.cos(p.facing);
+      const sinF = Math.sin(p.facing);
+      const turnRate = dt > 1e-4 ? wrapAngleDelta(p.prevFacing, p.facing) / dt : 0;
+      const latVel = p.vx * cosF - p.vz * sinF;
+      const ballDx = this.bx - p.x;
+      const ballDz = this.bz - p.z;
+      const ballDist = Math.hypot(ballDx, ballDz);
+      const ballLocalZ = ballDx * sinF + ballDz * cosF;
+      const hasBall = this.owner === p;
+      const isDefending = this.owner !== null && this.owner.team !== p.team;
 
-      if (p.diveTimer > 0 && p.diveDuration > 0.01) {
-        // Lightweight goalkeeper diving animation using existing rig pivots
-        const prog = 1 - p.diveTimer / p.diveDuration;
-        const arc = Math.sin(prog * Math.PI);
-        const tilt = p.diveDir !== 0 ? 1.18 * arc : 0.22 * arc;
-        p.rig.body.rotation.z = THREE.MathUtils.damp(p.rig.body.rotation.z, p.diveDir * tilt, 22, dt);
-        p.rig.body.rotation.x = THREE.MathUtils.damp(p.rig.body.rotation.x, p.diveDir === 0 ? 0.32 * arc : 0.08 * arc, 18, dt);
-        p.rig.body.position.x = THREE.MathUtils.damp(p.rig.body.position.x, -p.diveDir * 0.28 * arc, 22, dt);
-        p.rig.body.position.y = Math.max(0, (0.12 + p.diveHeight * 0.28) * arc);
-        const armReach = p.diveDir !== 0 ? -2.45 * arc : -1.35 * arc;
-        p.rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.x, armReach, 20, dt);
-        p.rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.x, armReach, 20, dt);
-        p.rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.z, p.diveDir * 0.35 * arc, 20, dt);
-        p.rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.z, p.diveDir * 0.35 * arc, 20, dt);
-        p.rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(p.rig.leftLegPivot.rotation.x, 0.25 * arc, 16, dt);
-        p.rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(p.rig.rightLegPivot.rotation.x, -0.25 * arc, 16, dt);
-      } else if (p.tackleTimer > 0 && p.isSlideTackle) {
-        p.rig.body.rotation.z = THREE.MathUtils.damp(p.rig.body.rotation.z, 0.28, 18, dt);
-        p.rig.body.position.x = THREE.MathUtils.damp(p.rig.body.position.x, 0, 14, dt);
-        p.rig.body.position.y = THREE.MathUtils.damp(p.rig.body.position.y, -0.34, 20, dt);
-        p.rig.body.rotation.x = THREE.MathUtils.damp(p.rig.body.rotation.x, -1.28, 18, dt);
-        p.rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.z, -0.65, 16, dt);
-        p.rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0.65, 16, dt);
-        p.rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.x, -0.35, 16, dt);
-        p.rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.x, 0.45, 16, dt);
-        p.rig.leftLegPivot.rotation.x = 1.48;
-        p.rig.rightLegPivot.rotation.x = -0.65;
-      } else if (p.tackleTimer > 0) {
-        p.rig.body.rotation.z = THREE.MathUtils.damp(p.rig.body.rotation.z, 0, 14, dt);
-        p.rig.body.position.x = THREE.MathUtils.damp(p.rig.body.position.x, 0, 14, dt);
-        p.rig.body.position.y = THREE.MathUtils.damp(p.rig.body.position.y, 0, 14, dt);
-        p.rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 14, dt);
-        p.rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 14, dt);
-        p.rig.body.rotation.x = THREE.MathUtils.damp(p.rig.body.rotation.x, -0.78, 16, dt);
-        p.rig.leftLegPivot.rotation.x = 1.1;
-        p.rig.rightLegPivot.rotation.x = -0.35;
-      } else {
-        p.rig.body.rotation.z = THREE.MathUtils.damp(p.rig.body.rotation.z, 0, 12, dt);
-        p.rig.body.position.x = THREE.MathUtils.damp(p.rig.body.position.x, 0, 12, dt);
-        p.rig.body.position.y = THREE.MathUtils.damp(p.rig.body.position.y, 0, 14, dt);
-        p.rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 12, dt);
-        p.rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 12, dt);
-        p.rig.body.rotation.x = THREE.MathUtils.damp(p.rig.body.rotation.x, speed * 0.025, 10, dt);
-        if (speed > 0.35) {
-          p.walkPhase += dt * (4.5 + speed * 1.45);
-          const swing = Math.min(0.92, speed * 0.11);
-          p.rig.leftLegPivot.rotation.x = Math.sin(p.walkPhase) * swing;
-          p.rig.rightLegPivot.rotation.x = -Math.sin(p.walkPhase) * swing;
-          p.rig.leftArmPivot.rotation.x = -Math.sin(p.walkPhase) * swing * 0.75;
-          p.rig.rightArmPivot.rotation.x = Math.sin(p.walkPhase) * swing * 0.75;
+      _animInput.speed = speed;
+      _animInput.prevSpeed = p.prevSpeed;
+      _animInput.dt = dt;
+      _animInput.walkPhase = p.walkPhase;
+      _animInput.turnRate = turnRate;
+      _animInput.latVel = latVel;
+      _animInput.cutBackTimer = p.cutBackTimer;
+      _animInput.hasBall = hasBall;
+      _animInput.ballDist = ballDist;
+      _animInput.ballLocalZ = ballLocalZ;
+      _animInput.kickAnim = p.kickAnim;
+      _animInput.kickDuration = p.kickDuration;
+      _animInput.kickType = p.kickType;
+      _animInput.kickStrength = p.kickStrength;
+      _animInput.kickSide = p.kickSide;
+      _animInput.shotCharge = isControlled ? activeCharge : 0;
+      _animInput.tackleTimer = p.tackleTimer;
+      _animInput.isSlideTackle = p.isSlideTackle;
+      _animInput.tackleRecoveryTimer = p.tackleRecoveryTimer;
+      _animInput.diveTimer = p.diveTimer;
+      _animInput.diveDuration = p.diveDuration;
+      _animInput.diveDir = p.diveDir;
+      _animInput.diveHeight = p.diveHeight;
+      _animInput.isPressing = isControlled && activePressHeld;
+      _animInput.isDefending = isDefending;
+      _animInput.skillTimer = p.skillTimer;
+
+      if (p.rig.root.visible && !(this.phase === 'goal' && p.team === this.goalTeam)) {
+        computeLocomotionPose(_animPoseOut, _animInput);
+        p.walkPhase += _animPoseOut.walkPhaseStep;
+        p.prevFacing = p.facing;
+        p.prevSpeed = speed;
+        if (p.kickAnim <= 0 && p.kickType !== 'none') p.kickType = 'none';
+
+        const lam = _animPoseOut.blendLambda;
+        if (p.skillTimer > 0) {
+          // Dramatic roulette spin preserved
+          p.rig.body.rotation.y += dt * 19;
+          p.rig.body.position.y = Math.sin((p.skillTimer / 0.34) * Math.PI) * 0.25;
         } else {
-          p.rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(p.rig.leftLegPivot.rotation.x, 0, 10, dt);
-          p.rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(p.rig.rightLegPivot.rotation.x, 0, 10, dt);
-          p.rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.leftArmPivot.rotation.x, 0, 10, dt);
-          p.rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(p.rig.rightArmPivot.rotation.x, 0, 10, dt);
+          p.rig.body.rotation.y = dampAnimValue(p.rig.body.rotation.y, _animPoseOut.bodyYaw, lam, dt);
+          p.rig.body.position.y = dampAnimValue(p.rig.body.position.y, _animPoseOut.bodyY, lam, dt);
         }
+
+        p.rig.body.position.x = dampAnimValue(p.rig.body.position.x, _animPoseOut.bodyX, lam, dt);
+        p.rig.body.rotation.x = dampAnimValue(p.rig.body.rotation.x, _animPoseOut.bodyPitch, lam, dt);
+        p.rig.body.rotation.z = dampAnimValue(p.rig.body.rotation.z, _animPoseOut.bodyRoll, lam, dt);
+        p.rig.leftLegPivot.rotation.x = dampAnimValue(p.rig.leftLegPivot.rotation.x, _animPoseOut.leftLegX, lam, dt);
+        p.rig.rightLegPivot.rotation.x = dampAnimValue(p.rig.rightLegPivot.rotation.x, _animPoseOut.rightLegX, lam, dt);
+        p.rig.leftArmPivot.rotation.x = dampAnimValue(p.rig.leftArmPivot.rotation.x, _animPoseOut.leftArmX, lam, dt);
+        p.rig.rightArmPivot.rotation.x = dampAnimValue(p.rig.rightArmPivot.rotation.x, _animPoseOut.rightArmX, lam, dt);
+        p.rig.leftArmPivot.rotation.z = dampAnimValue(p.rig.leftArmPivot.rotation.z, _animPoseOut.leftArmZ, lam, dt);
+        p.rig.rightArmPivot.rotation.z = dampAnimValue(p.rig.rightArmPivot.rotation.z, _animPoseOut.rightArmZ, lam, dt);
       }
 
-      if (p.kickAnim > 0) {
-        p.rig.rightLegPivot.rotation.x = -1.15;
-      }
-
-      const isControlled = p.team === 'home' && idx === this.controlledIdx && this.phase === 'playing';
       p.rig.selectionRing.visible = isControlled;
-      (p.rig.selectionRing.material as THREE.MeshBasicMaterial).opacity = isControlled ? 0.82 : 0;
+      const ringMat = p.rig.selectionRing.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = isControlled ? 0.85 : 0;
+      if (isControlled) {
+        ringMat.color.setHex(isAwayControlled ? 0x38bdf8 : 0xf2b72c);
+      }
 
-      const showCharge = isControlled && this.shotCharge >= 0.02;
+      const showCharge = isControlled && activeCharge >= 0.02;
       p.rig.chargeArc.visible = showCharge;
       if (showCharge) {
         const mat = p.rig.chargeArc.material as THREE.MeshBasicMaterial;
         mat.opacity = 0.85;
-        mat.color.setHex(this.shotCharge > 0.65 ? 0xff4d4d : 0xf2b72c);
-        p.rig.chargeArc.scale.setScalar(0.85 + this.shotCharge * 0.65);
+        mat.color.setHex(activeCharge > 0.65 ? 0xff4d4d : isAwayControlled ? 0x38bdf8 : 0xf2b72c);
+        p.rig.chargeArc.scale.setScalar(0.85 + activeCharge * 0.65);
       }
     });
 
@@ -3677,10 +4204,11 @@ export class StreetFootballEngine {
   }
 
   private updateCamera(dt: number) {
-    const controlled = this.players[this.controlledIdx];
+    const controlled = this.localVersus.enabled ? undefined : this.players[this.controlledIdx];
+    const camSettings = this.localVersus.enabled ? _localVersusCameraSettings : this.cameraSettings;
     updateCameraTarget(
       this.cameraTarget,
-      this.cameraSettings,
+      camSettings,
       this.teamSize,
       this.config.mode === 'street',
       this.halfW,
@@ -3801,6 +4329,11 @@ export class StreetFootballEngine {
 
   private pushHUD() {
     const hero = this.players[this.controlledIdx];
+    const awayHero = this.localVersus.enabled ? this.players[this.awayControlledIdx] : undefined;
+    const touchTeam: 'home' | 'away' = this.localVersus.enabled
+      ? (this.localVersus.awayInput === 'touch' ? 'away' : 'home')
+      : 'home';
+    const touchPlayer = touchTeam === 'away' ? awayHero : hero;
     this.callbacks.onHUDUpdate({
       phase: this.phase,
       scoreHome: this.scoreHome,
@@ -3819,6 +4352,11 @@ export class StreetFootballEngine {
       muted: soundEngine.isMuted(),
       paused: this.paused,
       teamSize: this.teamSize,
+      isLocalVersus: this.localVersus.enabled,
+      touchHasBall: Boolean(touchPlayer && this.owner === touchPlayer),
+      touchTeam,
+      awayStamina: awayHero ? Math.round(awayHero.stamina) : 100,
+      awayShotCharge: this.awayShotCharge,
     });
   }
 }
