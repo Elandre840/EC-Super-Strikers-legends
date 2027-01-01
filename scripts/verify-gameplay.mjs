@@ -15,6 +15,19 @@ import {
   saveCameraSettings,
   updateCameraTarget,
 } from '../src/game/cameraSettings.mjs';
+import {
+  blendFirstTouchTarget,
+  dampMovementVelocity,
+  getAnalogInputComponent,
+  getControlledMoveSpeed,
+  getDribbleLead,
+  getDribbleTetherLambda,
+  getMovementAccelerationLambda,
+  getMovementDecelerationLambda,
+  getMovementVelocityComponent,
+  getNormalizedMovementComponent,
+  getTurnSeverity,
+} from '../src/game/movementTuning.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -362,6 +375,110 @@ test('Camera target modes frame all formats and smooth mode, switch, kickoff, an
   assert.ok(engineSrc.includes('new THREE.PerspectiveCamera(48'));
 });
 
+test('Movement pace, acceleration, turns, analog precision, dribbling, and FPS consistency use shared production helpers', () => {
+  const runSpeed = getControlledMoveSpeed(7.35, false, false, 1, 1, 1, 0);
+  const sprintSpeed = getControlledMoveSpeed(7.35, true, false, 1, 1, 1, 0);
+  const runWithBall = getControlledMoveSpeed(7.35, false, true, 1, 1, 1, 0);
+  const sprintWithBall = getControlledMoveSpeed(7.35, true, true, 1, 1, 1, 0);
+  const jockeySpeed = getControlledMoveSpeed(7.75, false, false, 1, 0.72, 1, 0);
+  assert.equal(runSpeed, 7.35);
+  assert.equal(sprintSpeed, 7.35 * 1.36);
+  assert.ok(sprintSpeed > runSpeed, 'Sprint should remain faster than normal running');
+  assert.equal(runWithBall, 7.35 * 0.92);
+  assert.equal(sprintWithBall, 7.35 * 1.36 * 0.92);
+  assert.equal(jockeySpeed, 7.75 * 0.72, 'Jockey pace remains at its existing value');
+  assert.ok(runSpeed <= 7.75 && sprintSpeed < 7.75 * 1.4, 'Refined top speeds remain bounded below old pace');
+
+  assert.equal(getAnalogInputComponent(0.14, 0.14), 0, 'Stick deadzone remains 0.14');
+  const lowStick = getAnalogInputComponent(0.25, 0.25);
+  const largerStick = getAnalogInputComponent(0.65, 0.65);
+  assert.ok(lowStick > 0 && lowStick < largerStick && largerStick < 1, 'Analog magnitude should scale smoothly');
+  const slowVelocity = getMovementVelocityComponent(0.2, 0.2, runSpeed);
+  const fastVelocity = getMovementVelocityComponent(0.8, 0.8, runSpeed);
+  assert.ok(Math.abs(slowVelocity / fastVelocity - 0.25) < 1e-12, 'Small stick movement should retain close control');
+  const diagonalX = getNormalizedMovementComponent(1, Math.hypot(1, 1));
+  const diagonalZ = getNormalizedMovementComponent(1, Math.hypot(1, 1));
+  assert.ok(Math.abs(Math.hypot(diagonalX, diagonalZ) - 1) < 1e-12, 'Digital diagonal should normalize to cardinal speed');
+  assert.ok(Math.abs(Math.hypot(0.5, 0.5) - Math.SQRT1_2) < 1e-12, 'Analog diagonal retains proportional magnitude');
+
+  const normalLambda = getMovementAccelerationLambda(false, false, false, false, false, false, false, 0);
+  const ballLambda = getMovementAccelerationLambda(false, false, false, false, true, false, false, 0);
+  const sprintLambda = getMovementAccelerationLambda(false, false, false, true, false, false, false, 0);
+  const turnSeverity = getTurnSeverity(8, 0, 0, 1);
+  const sharpTurnLambda = getMovementAccelerationLambda(false, false, false, true, false, false, false, turnSeverity);
+  assert.equal(normalLambda, 13.2);
+  assert.equal(ballLambda, 12.5);
+  assert.equal(sprintLambda, 10.5);
+  assert.ok(turnSeverity > 0.49 && turnSeverity < 0.51);
+  assert.ok(sharpTurnLambda < sprintLambda, 'Sharp sprint turns retain more momentum');
+  assert.ok(getControlledMoveSpeed(7.35, true, false, 1, 1, 1, turnSeverity) < sprintSpeed, 'Sharp turns cost sprint pace');
+
+  const oldReceptionLambda = getMovementAccelerationLambda(false, false, true, false, false, false, false, 1);
+  const oldJockeyLambda = getMovementAccelerationLambda(false, true, false, false, false, false, false, 1);
+  assert.equal(oldReceptionLambda, 17, 'Active pass reception keeps its old acceleration response');
+  assert.equal(oldJockeyLambda, 17, 'Jockeying keeps its old acceleration response');
+  assert.equal(getMovementAccelerationLambda(false, false, true, false, false, false, true, 1), 21);
+  assert.equal(getMovementDecelerationLambda(false, false, false, false), 12);
+  assert.equal(getMovementDecelerationLambda(false, false, false, true), 11.5);
+  assert.equal(getMovementDecelerationLambda(false, true, false, false), 15, 'Jockey deceleration response remains unchanged');
+  assert.equal(getMovementDecelerationLambda(false, false, true, false), 15, 'Receiver deceleration response remains unchanged');
+  assert.equal(getMovementDecelerationLambda(true, false, true, false), 12, 'AI reception deceleration remains unchanged');
+
+  const simulate = (fps, initial, target, lambda, seconds) => {
+    let velocity = initial;
+    const dt = 1 / fps;
+    for (let i = 0; i < fps * seconds; i++) velocity = dampMovementVelocity(velocity, target, lambda, dt);
+    return velocity;
+  };
+  const acceleration = [20, 30, 60].map((fps) => simulate(fps, 0, runSpeed, normalLambda, 1));
+  const deceleration = [20, 30, 60].map((fps) => simulate(fps, sprintSpeed, 0, getMovementDecelerationLambda(false, false, false, false), 0.3));
+  assert.ok(Math.max(...acceleration) - Math.min(...acceleration) < 1e-10, 'Acceleration should be FPS consistent');
+  assert.ok(Math.max(...deceleration) - Math.min(...deceleration) < 1e-10, 'Deceleration should be FPS consistent');
+  assert.ok(acceleration[0] > runSpeed * 0.999, 'Players should reach running speed without a long input delay');
+  assert.ok(deceleration[0] > 0.1 && deceleration[0] < sprintSpeed * 0.05, 'Neutral input should coast down naturally');
+
+  assert.equal(getDribbleLead(0, false, false), 0.48);
+  assert.equal(getDribbleLead(7.35, false, false), 0.58);
+  assert.equal(getDribbleLead(10, false, false), 0.86);
+  assert.equal(getDribbleLead(10, true, false), 0.76);
+  assert.ok(getDribbleLead(10, false, true) < getDribbleLead(10, false, false), 'Cut-backs draw the ball closer');
+  assert.ok(getDribbleTetherLambda(10) < getDribbleTetherLambda(7.35), 'Sprint touch remains slightly longer');
+  let playerPosition = 0;
+  let ballPosition = 0;
+  let maxSeparation = 0;
+  const dribbleDt = 1 / 60;
+  const sprintLead = getDribbleLead(9.2, false, false);
+  const sprintTether = getDribbleTetherLambda(9.2);
+  for (let i = 0; i < 60; i++) {
+    playerPosition += 9.2 * dribbleDt;
+    ballPosition = dampMovementVelocity(ballPosition, playerPosition + sprintLead, sprintTether, dribbleDt);
+    maxSeparation = Math.max(maxSeparation, Math.abs(ballPosition - playerPosition));
+  }
+  assert.ok(maxSeparation < 1.2, 'Sprint dribble should keep the ball close');
+  assert.equal(blendFirstTouchTarget(1, 0, 0.5, 1), 0.5);
+  assert.equal(blendFirstTouchTarget(1, 0, 0.5, 0), 1);
+
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('const baseSpeed = (isJockeying ? 7.75 : 7.35) * hero.speedMult;'));
+  assert.ok(engineSrc.includes('getControlledMoveSpeed('));
+  assert.ok(engineSrc.includes('getMovementAccelerationLambda('));
+  assert.ok(engineSrc.includes('getMovementDecelerationLambda('));
+  assert.ok(engineSrc.includes('getAnalogInputComponent(ax, aMag)'));
+  assert.ok(engineSrc.includes('getMovementVelocityComponent(effMx, effMag, speed)'));
+  assert.ok(engineSrc.includes('getDribbleLead(oSpeed, isStreet, o.cutBackTimer > 0)'));
+  assert.ok(engineSrc.includes('blendFirstTouchTarget(tx, o.x, o.touchOffX, remain)'));
+  assert.ok(engineSrc.includes('dampMovementVelocity(p.vx, tvx, steerLambda, dt)'));
+  assert.ok(engineSrc.includes('applyFirstTouch(player: SimPlayer)'));
+  assert.ok(engineSrc.includes('target.receiverState = \'anticipating\';'));
+  assert.ok(engineSrc.includes('receptionSpeedCap = ballDist < 4.5 ? 0.68 : 0.78;'));
+  assert.ok(engineSrc.includes('pass.isThroughBall && iDist <= 0.5'));
+  assert.ok(engineSrc.includes('this.performTackle(hero, mx, mz)'));
+  assert.ok(engineSrc.includes('this.performSlideTackle(hero, mx, mz)'));
+  assert.ok(engineSrc.includes('hero.skillTimer = 0.34;'));
+  assert.ok(engineSrc.includes('this.bvx = o.vx;'));
+  assert.ok(engineSrc.includes('const diffMult ='));
+});
+
 // 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)
 test('Swept GK save + point-blank fallback fires exactly once across 20/30/60 FPS', () => {
   const halfW = 18.7;
@@ -549,4 +666,4 @@ test('Controller mappings, touch buttons, Striker Card export, and offline stora
   }
 });
 
-console.log(`\nALL ${passed} SPRINT 2E.5 REGRESSION TESTS PASSED.`);
+console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

@@ -26,6 +26,19 @@ import {
   normalizeCameraSettings,
   updateCameraTarget,
 } from './cameraSettings.mjs';
+import {
+  blendFirstTouchTarget,
+  dampMovementVelocity,
+  getAnalogInputComponent,
+  getControlledMoveSpeed,
+  getDribbleLead,
+  getDribbleTetherLambda,
+  getMovementAccelerationLambda,
+  getMovementDecelerationLambda,
+  getMovementVelocityComponent,
+  getNormalizedMovementComponent,
+  getTurnSeverity,
+} from './movementTuning.mjs';
 
 export interface EngineCallbacks {
   onHUDUpdate: (hud: LiveHUDState) => void;
@@ -1381,14 +1394,8 @@ export class StreetFootballEngine {
       let ax = pad.axes[0] ?? 0;
       let az = pad.axes[1] ?? 0;
       const aMag = Math.hypot(ax, az);
-      if (aMag > 0.14) {
-        const scaled = Math.min(1, (aMag - 0.14) / 0.86);
-        ax = (ax / aMag) * scaled;
-        az = (az / aMag) * scaled;
-      } else {
-        ax = 0;
-        az = 0;
-      }
+      ax = getAnalogInputComponent(ax, aMag);
+      az = getAnalogInputComponent(az, aMag);
 
       // D-Pad override (12=Up, 13=Down, 14=Left, 15=Right)
       let dx = 0;
@@ -1467,10 +1474,8 @@ export class StreetFootballEngine {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
 
     const mag = Math.hypot(mx, mz);
-    if (mag > 1) {
-      mx /= mag;
-      mz /= mag;
-    }
+    mx = getNormalizedMovementComponent(mx, mag);
+    mz = getNormalizedMovementComponent(mz, mag);
 
     const sprint =
       this.touchInput.sprint ||
@@ -1628,7 +1633,7 @@ export class StreetFootballEngine {
         }
       }
 
-      const baseSpeed = 7.75 * hero.speedMult;
+      const baseSpeed = (isJockeying ? 7.75 : 7.35) * hero.speedMult;
       const effMag = Math.hypot(effMx, effMz);
       const isSprinting =
         sprint &&
@@ -1638,27 +1643,48 @@ export class StreetFootballEngine {
         (Math.abs(effMx) > 0.1 || Math.abs(effMz) > 0.1);
       const recoveryMult = hero.tackleRecoveryTimer > 0 ? 0.78 : 1.0;
       const jockeyMult = isJockeying ? 0.72 : 1.0;
-      const speed = (isSprinting ? baseSpeed * 1.40 : baseSpeed) * recoveryMult * jockeyMult * receptionSpeedCap;
-      const dribbleSlow = hasBall ? 0.92 : 1.0;
+      const turnSeverity = getTurnSeverity(hero.vx, hero.vz, effMx, effMz);
+      const speed = getControlledMoveSpeed(
+        baseSpeed,
+        isSprinting,
+        hasBall,
+        recoveryMult,
+        jockeyMult,
+        receptionSpeedCap,
+        turnSeverity,
+      );
 
       if (effMag > 0.05) {
-        const nx = effMag > 1 ? effMx / effMag : effMx;
-        const nz = effMag > 1 ? effMz / effMag : effMz;
-        const tx = nx * speed * dribbleSlow;
-        const tz = nz * speed * dribbleSlow;
-        // Crisper cut-back grip when reversing direction so players don't slide
+        const nx = getNormalizedMovementComponent(effMx, effMag);
+        const nz = getNormalizedMovementComponent(effMz, effMag);
+        const tx = getMovementVelocityComponent(effMx, effMag, speed);
+        const tz = getMovementVelocityComponent(effMz, effMag, speed);
+        // Preserve a short cut-back window on sharp turns for controlled ball repositioning.
         const dotDir = (hero.vx * tx + hero.vz * tz);
-        const accelBase = dotDir < 0 ? 21 : 17;
-        const accelLambda = hero.tackleRecoveryTimer > 0 ? accelBase * 0.58 : accelBase;
-        if (hasBall && dotDir < 0 && Math.hypot(hero.vx, hero.vz) > 1.8) {
-          hero.cutBackTimer = 0.12;
+        const accelLambda = getMovementAccelerationLambda(
+          false,
+          isJockeying,
+          isActivePassReceiver,
+          isSprinting,
+          hasBall,
+          hero.tackleRecoveryTimer > 0,
+          dotDir < 0,
+          turnSeverity,
+        );
+        if (hasBall && turnSeverity > 0.42 && Math.hypot(hero.vx, hero.vz) > 1.8) {
+          hero.cutBackTimer = Math.max(hero.cutBackTimer, 0.12);
         }
-        hero.vx = THREE.MathUtils.damp(hero.vx, tx, accelLambda, dt);
-        hero.vz = THREE.MathUtils.damp(hero.vz, tz, accelLambda, dt);
+        hero.vx = dampMovementVelocity(hero.vx, tx, accelLambda, dt);
+        hero.vz = dampMovementVelocity(hero.vz, tz, accelLambda, dt);
         const targetFacing = faceBall
           ? Math.atan2(this.bx - hero.x, this.bz - hero.z)
           : Math.atan2(nx, nz);
-        hero.facing = this.dampAngle(hero.facing, targetFacing, 18, dt);
+        const facingLambda = isJockeying || isActivePassReceiver
+          ? 18
+          : isSprinting
+            ? 13.5 - turnSeverity * 2
+            : 18 - turnSeverity;
+        hero.facing = this.dampAngle(hero.facing, targetFacing, facingLambda, dt);
 
         if (isSprinting) {
           hero.stamina = Math.max(0, hero.stamina - 24 * dt);
@@ -1666,8 +1692,9 @@ export class StreetFootballEngine {
           hero.stamina = Math.min(100, hero.stamina + 18 * dt);
         }
       } else {
-        hero.vx = THREE.MathUtils.damp(hero.vx, 0, 15, dt);
-        hero.vz = THREE.MathUtils.damp(hero.vz, 0, 15, dt);
+        const stopLambda = getMovementDecelerationLambda(false, isJockeying, isActivePassReceiver, hasBall);
+        hero.vx = dampMovementVelocity(hero.vx, 0, stopLambda, dt);
+        hero.vz = dampMovementVelocity(hero.vz, 0, stopLambda, dt);
         if (faceBall) {
           hero.facing = this.dampAngle(hero.facing, Math.atan2(this.bx - hero.x, this.bz - hero.z), 18, dt);
         }
@@ -2468,19 +2495,34 @@ export class StreetFootballEngine {
       const dx = targetX - p.x;
       const dz = targetZ - p.z;
       const dist = Math.hypot(dx, dz);
-      const steerLambda = p.tackleRecoveryTimer > 0 ? 7 : 12;
+      const isAIReceiving = Boolean(
+        this.activePass?.receiver === p &&
+        (p.receiverState === 'anticipating' || p.receiverState === 'receiving'),
+      );
       if (dist > 0.28) {
         const tvx = (dx / dist) * speed;
         const tvz = (dz / dist) * speed;
-        if (this.owner === p && (p.vx * tvx + p.vz * tvz) < 0 && Math.hypot(p.vx, p.vz) > 1.8) {
+        const turnSeverity = getTurnSeverity(p.vx, p.vz, dx, dz);
+        if (this.owner === p && turnSeverity > 0.42 && Math.hypot(p.vx, p.vz) > 1.8) {
           p.cutBackTimer = 0.12;
         }
-        p.vx = THREE.MathUtils.damp(p.vx, tvx, steerLambda, dt);
-        p.vz = THREE.MathUtils.damp(p.vz, tvz, steerLambda, dt);
+        const steerLambda = getMovementAccelerationLambda(
+          true,
+          false,
+          isAIReceiving,
+          false,
+          this.owner === p,
+          p.tackleRecoveryTimer > 0,
+          p.vx * tvx + p.vz * tvz < 0,
+          turnSeverity,
+        );
+        p.vx = dampMovementVelocity(p.vx, tvx, steerLambda, dt);
+        p.vz = dampMovementVelocity(p.vz, tvz, steerLambda, dt);
         p.facing = this.dampAngle(p.facing, Math.atan2(dx, dz), 14, dt);
       } else {
-        p.vx = THREE.MathUtils.damp(p.vx, 0, steerLambda, dt);
-        p.vz = THREE.MathUtils.damp(p.vz, 0, steerLambda, dt);
+        const stopLambda = getMovementDecelerationLambda(true, false, isAIReceiving, this.owner === p);
+        p.vx = dampMovementVelocity(p.vx, 0, stopLambda, dt);
+        p.vz = dampMovementVelocity(p.vz, 0, stopLambda, dt);
       }
     });
   }
@@ -2852,22 +2894,8 @@ export class StreetFootballEngine {
       const o = this.owner;
       const oSpeed = Math.hypot(o.vx, o.vz);
       const isStreet = this.config.mode === 'street';
-      const maxSprintLead = isStreet ? 0.72 : 0.82;
-      const runRef = 7.75;
-      const sprintRef = 10.85;
-
-      // Smooth interpolation: Idle (0.48, λ=20) → Run (0.58, λ=16) → Full Sprint (0.82/0.72, λ=11.5)
-      let lead: number;
-      let tetherLambda: number;
-      if (oSpeed <= runRef) {
-        const t = THREE.MathUtils.clamp(oSpeed / runRef, 0, 1);
-        lead = THREE.MathUtils.lerp(0.48, 0.58, t);
-        tetherLambda = THREE.MathUtils.lerp(20, 16, t);
-      } else {
-        const t = THREE.MathUtils.clamp((oSpeed - runRef) / (sprintRef - runRef), 0, 1);
-        lead = THREE.MathUtils.lerp(0.58, maxSprintLead, t);
-        tetherLambda = THREE.MathUtils.lerp(16, 11.5, t);
-      }
+      const lead = getDribbleLead(oSpeed, isStreet, o.cutBackTimer > 0);
+      let tetherLambda = getDribbleTetherLambda(oSpeed);
 
       const fwdX = Math.sin(o.facing);
       const fwdZ = Math.cos(o.facing);
@@ -2895,8 +2923,8 @@ export class StreetFootballEngine {
       // First-touch cushion blend easing smoothly back into normal dribble control
       if (o.firstTouchTimer > 0 && o.firstTouchDuration > 0.001) {
         const remain = THREE.MathUtils.clamp(o.firstTouchTimer / o.firstTouchDuration, 0, 1);
-        tx = THREE.MathUtils.lerp(tx, o.x + o.touchOffX, remain);
-        tz = THREE.MathUtils.lerp(tz, o.z + o.touchOffZ, remain);
+        tx = blendFirstTouchTarget(tx, o.x, o.touchOffX, remain);
+        tz = blendFirstTouchTarget(tz, o.z, o.touchOffZ, remain);
         tetherLambda = THREE.MathUtils.lerp(tetherLambda, 9, remain);
         yLambda = 10;
       }
