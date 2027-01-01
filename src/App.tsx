@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   CareerStats,
+  CameraSettings,
   Club,
   CommentaryLine,
   Difficulty,
@@ -39,12 +40,14 @@ import {
 } from './data/roster';
 import {
   loadProfile,
+  loadCameraSettings,
   loadScoutReport,
   loadSquadSelection,
   loadStats,
   loadTournament,
   loadWorld,
   saveProfile,
+  saveCameraSettings,
   saveScoutReport,
   saveSquadSelection,
   saveStats,
@@ -100,6 +103,7 @@ export default function App() {
   const [scoutReport, setScoutReport] = useState<ScoutingReport | null>(() => loadScoutReport());
   const [tournament, setTournament] = useState<TournamentState | null>(() => loadTournament());
   const [squadSelection, setSquadSelection] = useState<SquadSelectionState>(() => loadSquadSelection());
+  const [cameraSettings, setCameraSettingsState] = useState<CameraSettings>(() => loadCameraSettings());
   const [squadModalOpen, setSquadModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HubTab>('play');
@@ -358,6 +362,7 @@ export default function App() {
         onMatchEnd: handleMatchEnd,
       },
     );
+    engine.setCameraSettings(cameraSettings);
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -371,6 +376,12 @@ export default function App() {
   const handleSaveProfile = (next: PlayerProfile) => {
     setProfile(next);
     saveProfile(next);
+  };
+
+  const handleCameraSettingsChange = <K extends keyof CameraSettings,>(key: K, value: CameraSettings[K]) => {
+    const next = saveCameraSettings({ ...cameraSettings, [key]: value });
+    setCameraSettingsState(next);
+    engineRef.current?.setCameraSettings(next);
   };
 
   const handleSaveWorld = (next: HometownWorld) => {
@@ -1219,8 +1230,8 @@ export default function App() {
 
           {/* Pause Overlay */}
           {hud.paused && (
-            <div className="pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/82 flex items-center justify-center p-6">
-              <div className="hairline-panel rounded-2xl p-8 w-full max-w-sm text-center space-y-5">
+            <div className="pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/82 flex items-center justify-center p-3 sm:p-6">
+              <div className="hairline-panel rounded-2xl p-5 sm:p-7 w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto text-center space-y-4">
                 <h2 className="font-display font-extrabold text-4xl text-white">Match Paused</h2>
                 <div className="space-y-2.5">
                   <button
@@ -1242,6 +1253,41 @@ export default function App() {
                     Return to Hub
                   </button>
                 </div>
+                <section aria-labelledby="camera-settings-title" className="text-left border-t border-white/10 pt-4 space-y-3">
+                  <h3 id="camera-settings-title" className="font-display font-bold text-xl text-white">Camera Settings</h3>
+                  <label className="block text-xs text-[#a8adba]">
+                    <span className="block mb-1">Mode</span>
+                    <select
+                      value={cameraSettings.mode}
+                      onChange={(event) => handleCameraSettingsChange('mode', event.target.value as CameraSettings['mode'])}
+                      className="w-full min-h-11 rounded-lg bg-[#090b0f] border border-white/15 px-3 text-sm text-white"
+                    >
+                      <option value="follow">Follow</option>
+                      <option value="global">Global</option>
+                      <option value="side">Side</option>
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                    <label className="block text-xs text-[#a8adba]">
+                      <span className="flex justify-between mb-1"><span>Zoom</span><output>{cameraSettings.zoom.toFixed(2)}</output></span>
+                      <input aria-label="Camera zoom" type="range" min="0.85" max="1.20" step="0.01" value={cameraSettings.zoom}
+                        onChange={(event) => handleCameraSettingsChange('zoom', Number(event.target.value))}
+                        className="w-full accent-[#f2b72c]" />
+                    </label>
+                    <label className="block text-xs text-[#a8adba]">
+                      <span className="flex justify-between mb-1"><span>Height</span><output>{cameraSettings.height.toFixed(1)}</output></span>
+                      <input aria-label="Camera height" type="range" min="-2" max="4" step="0.1" value={cameraSettings.height}
+                        onChange={(event) => handleCameraSettingsChange('height', Number(event.target.value))}
+                        className="w-full accent-[#f2b72c]" />
+                    </label>
+                    <label className="block text-xs text-[#a8adba] sm:col-span-2">
+                      <span className="flex justify-between mb-1"><span>Smoothing</span><output>{cameraSettings.smoothing.toFixed(1)}</output></span>
+                      <input aria-label="Camera smoothing" type="range" min="2.5" max="8" step="0.1" value={cameraSettings.smoothing}
+                        onChange={(event) => handleCameraSettingsChange('smoothing', Number(event.target.value))}
+                        className="w-full accent-[#f2b72c]" />
+                    </label>
+                  </div>
+                </section>
               </div>
             </div>
           )}

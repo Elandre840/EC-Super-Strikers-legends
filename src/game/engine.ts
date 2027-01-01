@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   Club,
+  CameraSettings,
   Difficulty,
   GameMode,
   HometownWorld,
@@ -19,6 +20,12 @@ import {
   calculateGoalkeeperSaveProbability,
   claimGoalkeeperSaveDecision,
 } from './goalkeeperBalance.mjs';
+import {
+  DEFAULT_CAMERA_SETTINGS,
+  dampCameraValue,
+  normalizeCameraSettings,
+  updateCameraTarget,
+} from './cameraSettings.mjs';
 
 export interface EngineCallbacks {
   onHUDUpdate: (hud: LiveHUDState) => void;
@@ -214,6 +221,8 @@ export class StreetFootballEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private cameraSettings: CameraSettings = { ...DEFAULT_CAMERA_SETTINGS };
+  private cameraTarget = { x: 0, y: 14, z: 19, lookX: 0, lookY: 0.7, lookZ: 0 };
   private isSoftwareGl: boolean;
   private graphicsConfig: GraphicsProfileConfig;
   private frameId = 0;
@@ -911,6 +920,10 @@ export class StreetFootballEngine {
     this.pushHUD();
   }
 
+  public setCameraSettings(settings: CameraSettings) {
+    this.cameraSettings = normalizeCameraSettings(settings);
+  }
+
   public triggerTouchAction(action: 'pass' | 'switch' | 'skill' | 'tackle' | 'slide') {
     soundEngine.unlock();
     if (this.phase !== 'playing' || this.paused) return;
@@ -1166,6 +1179,7 @@ export class StreetFootballEngine {
 
     if (this.paused) {
       this.clearEdgeInputs();
+      this.updateCamera(dt);
       return;
     }
 
@@ -1304,7 +1318,8 @@ export class StreetFootballEngine {
       9.8 + Math.sin(t * 0.11) * 1.8,
       Math.cos(t * 0.16) * radius * 0.72 + 4.5,
     );
-    this.camera.lookAt(0, 1.0, -1.2);
+    _v3.set(0, 1.0, -1.2);
+    this.camera.lookAt(_v3);
   }
 
   private pollGamepad() {
@@ -3576,33 +3591,35 @@ export class StreetFootballEngine {
   }
 
   private updateCamera(dt: number) {
-    const is5v5 = this.teamSize === 5;
-    const isStreet = this.config.mode === 'street';
-    const panLimitX = this.halfW * 0.56;
-    let targetX = THREE.MathUtils.clamp(this.bx * 0.62, -panLimitX, panLimitX);
-    let targetY = is5v5 ? (isStreet ? 14.0 : 15.8) : (isStreet ? 12.2 : 14.0);
-    const zBase = is5v5 ? (isStreet ? 18.6 : 20.8) : (isStreet ? 16.4 : 17.8);
-    let targetZ = THREE.MathUtils.clamp(this.bz * 0.45 + zBase, zBase - 3.6, zBase + 5.2);
-
-    if (this.phase === 'goal') {
-      targetX = this.bx * 0.72;
-      targetY = is5v5 ? 9.6 : 8.8;
-      targetZ = this.bz * 0.4 + (is5v5 ? 13.0 : 12.0);
-    }
+    const controlled = this.players[this.controlledIdx];
+    updateCameraTarget(
+      this.cameraTarget,
+      this.cameraSettings,
+      this.teamSize,
+      this.config.mode === 'street',
+      this.halfW,
+      this.halfH,
+      this.phase,
+      this.bx,
+      this.bz,
+      controlled?.x ?? Number.NaN,
+      controlled?.z ?? Number.NaN,
+      this.players,
+    );
 
     const sx = (Math.random() - 0.5) * this.shakeIntensity;
     const sy = (Math.random() - 0.5) * this.shakeIntensity;
+    const smoothing = this.cameraSettings.smoothing;
+    const target = this.cameraTarget;
 
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, 4.5, dt) + sx;
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 4.5, dt) + sy;
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, 4.5, dt);
+    this.camera.position.x = dampCameraValue(this.camera.position.x, target.x, smoothing, dt) + sx;
+    this.camera.position.y = dampCameraValue(this.camera.position.y, target.y, smoothing, dt) + sy;
+    this.camera.position.z = dampCameraValue(this.camera.position.z, target.z, smoothing, dt);
 
-    const lookLimitX = this.halfW * 0.6;
-    const lookLimitZ = this.halfH * 0.42;
     _v3.set(
-      THREE.MathUtils.clamp(this.bx * 0.55, -lookLimitX, lookLimitX),
-      0.7,
-      THREE.MathUtils.clamp(this.bz * 0.42, -lookLimitZ, lookLimitZ),
+      dampCameraValue(_v3.x, target.lookX, smoothing, dt),
+      dampCameraValue(_v3.y, target.lookY, smoothing, dt),
+      dampCameraValue(_v3.z, target.lookZ, smoothing, dt),
     );
     this.camera.lookAt(_v3);
   }

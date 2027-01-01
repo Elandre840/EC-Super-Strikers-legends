@@ -2,6 +2,13 @@ export type GameMode = 'quick' | 'street' | 'tournament';
 export type Difficulty = 'rookie' | 'regular' | 'legend';
 export type TeamSize = 3 | 5;
 export type CommentaryLang = 'English' | 'isiXhosa' | 'Afrikaans';
+export type CameraMode = 'follow' | 'global' | 'side';
+export interface CameraSettings {
+  mode: CameraMode;
+  zoom: number;
+  height: number;
+  smoothing: number;
+}
 export type Position = 'ST' | 'CAM' | 'LW' | 'CM' | 'RB';
 export type PlayStyle = 'Speed Finisher' | 'Street Trickster' | 'Clinical Striker' | 'Box-to-Box';
 

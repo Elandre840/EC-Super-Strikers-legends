@@ -7,6 +7,14 @@ import {
   clampGoalkeeperSaveProbability,
   getGoalkeeperBaseSaveProbability,
 } from '../src/game/goalkeeperBalance.mjs';
+import {
+  DEFAULT_CAMERA_SETTINGS,
+  dampCameraValue,
+  loadCameraSettings,
+  normalizeCameraSettings,
+  saveCameraSettings,
+  updateCameraTarget,
+} from '../src/game/cameraSettings.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -180,6 +188,97 @@ test('Live goalkeeper save probability covers difficulty, shot conditions, clamp
   assert.equal(claimGoalkeeperSaveDecision(keeper, 42), false);
   assert.equal(claimGoalkeeperSaveDecision(keeper, 43), true);
   assert.equal(keeper.lastEvalShotId, 43);
+});
+
+test('Camera settings validate bounds, persist offline, and fall back safely', () => {
+  assert.deepEqual(DEFAULT_CAMERA_SETTINGS, { mode: 'follow', zoom: 1, height: 0, smoothing: 4.5 });
+  assert.deepEqual(normalizeCameraSettings({ mode: 'bad', zoom: 4, height: -9, smoothing: 0 }), {
+    mode: 'follow', zoom: 1.2, height: -2, smoothing: 2.5,
+  });
+  assert.deepEqual(normalizeCameraSettings({ mode: 'side', zoom: 0.5, height: 9, smoothing: 20 }), {
+    mode: 'side', zoom: 0.85, height: 4, smoothing: 8,
+  });
+  assert.deepEqual(normalizeCameraSettings({ mode: 'global', zoom: NaN, height: Infinity, smoothing: '4' }), {
+    mode: 'global', zoom: 1, height: 0, smoothing: 4.5,
+  });
+
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const saved = saveCameraSettings({ mode: 'global', zoom: 1.12, height: 2.1, smoothing: 6.2 }, storage);
+  assert.deepEqual(loadCameraSettings(storage), saved);
+  assert.ok(values.has('ecss_camera_settings_v1'));
+  values.set('ecss_camera_settings_v1', '{bad json');
+  assert.deepEqual(loadCameraSettings(storage), DEFAULT_CAMERA_SETTINGS);
+  values.delete('ecss_camera_settings_v1');
+  assert.deepEqual(loadCameraSettings(storage), DEFAULT_CAMERA_SETTINGS);
+  const throwingStorage = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } };
+  assert.deepEqual(loadCameraSettings(throwingStorage), DEFAULT_CAMERA_SETTINGS);
+  assert.deepEqual(saveCameraSettings(DEFAULT_CAMERA_SETTINGS, throwingStorage), DEFAULT_CAMERA_SETTINGS);
+});
+
+test('Camera target modes frame all formats and smooth mode, switch, kickoff, and goal changes', () => {
+  const formats = [
+    { teamSize: 3, isStreet: false, halfW: 15.4, halfH: 9.6 },
+    { teamSize: 3, isStreet: true, halfW: 12.8, halfH: 7.9 },
+    { teamSize: 5, isStreet: false, halfW: 18.2, halfH: 11.4 },
+    { teamSize: 5, isStreet: true, halfW: 15.6, halfH: 9.8 },
+  ];
+  const players = [
+    { x: -3, z: -1 }, { x: -1, z: 1 }, { x: 1, z: -1 }, { x: 3, z: 1 },
+    { x: 5, z: -2 }, { x: 6, z: 2 }, { x: 8, z: 0 }, { x: 9, z: -1 },
+    { x: 10, z: 1 }, { x: 11, z: 0 },
+  ];
+  const target = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
+  for (const f of formats) {
+    for (const mode of ['follow', 'global', 'side']) {
+      const settings = normalizeCameraSettings({ mode, zoom: 1, height: 0, smoothing: 4.5 });
+      updateCameraTarget(target, settings, f.teamSize, f.isStreet, f.halfW, f.halfH, 'playing', 7, 2, 5, 1, players);
+      assert.ok(Number.isFinite(target.x) && Number.isFinite(target.y) && Number.isFinite(target.z));
+      assert.ok(Math.abs(target.x) <= f.halfW * 0.56 + 1e-9, `${mode} camera target outside ${f.teamSize}v5 x bounds`);
+      assert.ok(Math.abs(target.lookX) <= f.halfW * 0.6 + 1e-9);
+      assert.ok(Math.abs(target.lookZ) <= f.halfH * 0.42 + 1e-9);
+    }
+  }
+
+  const sideSettings = normalizeCameraSettings({ mode: 'side', zoom: 1, height: 0, smoothing: 4.5 });
+  updateCameraTarget(target, sideSettings, 3, false, 15.4, 9.6, 'playing', 4, -5, 4, -5, players);
+  const sideCameraZ = target.z;
+  updateCameraTarget(target, sideSettings, 3, false, 15.4, 9.6, 'playing', 4, 5, 4, 5, players);
+  assert.equal(target.z, sideCameraZ, 'Side camera should keep a fixed sideline distance');
+  assert.equal(target.lookZ, 0, 'Side camera should retain its elevated sideline angle');
+
+  const settings = normalizeCameraSettings({ mode: 'follow', zoom: 1, height: 0, smoothing: 4.5 });
+  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'playing', 0, 0, 2, 1, players);
+  const beforeSwitch = target.x;
+  const followTarget = target.x;
+  updateCameraTarget(target, normalizeCameraSettings({ ...settings, mode: 'global' }), 3, false, 15.4, 9.6, 'playing', 0, 0, 2, 1, players);
+  const globalTarget = target.x;
+  const duringModeChange = dampCameraValue(followTarget, globalTarget, settings.smoothing, 1 / 60);
+  assert.ok(Math.abs(duringModeChange - followTarget) < Math.abs(globalTarget - followTarget), 'Camera mode change should ease toward its target');
+
+  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'playing', 0, 0, -8, -3, players);
+  const afterSwitchTarget = target.x;
+  const duringSwitch = dampCameraValue(beforeSwitch, afterSwitchTarget, settings.smoothing, 1 / 60);
+  assert.ok(duringSwitch !== afterSwitchTarget, 'Player switch should transition instead of snap');
+  assert.ok(Math.abs(duringSwitch - beforeSwitch) < Math.abs(afterSwitchTarget - beforeSwitch));
+
+  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'kickoff', 0, 0, -1.4, 0, players);
+  assert.ok(Math.abs(target.x) < 1.5, 'Kickoff target should settle near midfield');
+  const kickoffX = target.x;
+  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'goal', 15, 1, 11, 1, players);
+  assert.notEqual(target.x, kickoffX, 'Goal camera should retarget scoring action');
+  const goalStep = dampCameraValue(kickoffX, target.x, settings.smoothing, 1 / 60);
+  assert.ok(Math.abs(goalStep - kickoffX) < Math.abs(target.x - kickoffX), 'Goal transition should remain smoothed');
+  assert.ok(dampCameraValue(3, 9, 4.5, 0) === 3, 'Zero time should not move the camera');
+
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('setCameraSettings(settings: CameraSettings)'));
+  assert.ok(engineSrc.includes('updateCameraTarget('));
+  assert.match(engineSrc, /if \(this\.paused\) \{\s*this\.clearEdgeInputs\(\);\s*this\.updateCamera\(dt\);/);
+  assert.ok(engineSrc.includes('new THREE.PerspectiveCamera(48'));
 });
 
 // 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)

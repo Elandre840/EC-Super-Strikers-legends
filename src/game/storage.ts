@@ -1,5 +1,6 @@
 import {
   CareerStats,
+  CameraSettings,
   DEFAULT_QONCE_WORLD,
   HometownWorld,
   PlayerProfile,
@@ -12,6 +13,11 @@ import {
   DEFAULT_SQUAD_SELECTION,
   normalizeSquadIds,
 } from '../data/roster';
+import {
+  DEFAULT_CAMERA_SETTINGS,
+  loadCameraSettings as readCameraSettings,
+  saveCameraSettings as writeCameraSettings,
+} from './cameraSettings.mjs';
 
 const KEYS = {
   profile: 'ecss_profile_v1',
@@ -21,6 +27,16 @@ const KEYS = {
   tournament: 'ecss_tournament_v1',
   squadSelection: 'ecss_squad_selection_v1',
 };
+
+export { DEFAULT_CAMERA_SETTINGS };
+
+export function loadCameraSettings(): CameraSettings {
+  return readCameraSettings();
+}
+
+export function saveCameraSettings(settings: CameraSettings): CameraSettings {
+  return writeCameraSettings(settings);
+}
 
 export const DEFAULT_PROFILE: PlayerProfile = {
   name: 'Elandré Booth',
