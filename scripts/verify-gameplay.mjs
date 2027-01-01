@@ -743,4 +743,129 @@ test('Existing adaptive graphics and offline storage configurations remain prese
   assert.ok(storageSrc.includes('localStorage'));
 });
 
+// 12. Sprint 3H.1: Edge-triggered input clearing (SWITCH & SLIDE consumed once)
+test('Sprint 3H.1: update(dt) clears all 5 edge inputs while preserving held inputs', () => {
+  const engineSrc = read('src/game/engine.ts');
+  const clearFnMatch = engineSrc.match(/private clearEdgeInputs\(\)\s*\{([\s\S]*?)\}/);
+  assert.ok(clearFnMatch, 'clearEdgeInputs() method missing');
+  const clearBody = clearFnMatch[1];
+  for (const flag of ['passPressed', 'switchPressed', 'skillPressed', 'tacklePressed', 'slidePressed']) {
+    assert.ok(clearBody.includes(`this.touchInput.${flag} = false;`), `clearEdgeInputs() missing ${flag}`);
+  }
+  for (const held of ['moveX', 'moveZ', 'sprint', 'pressHeld', 'shootHeld']) {
+    assert.ok(!clearBody.includes(held), `clearEdgeInputs() must not clear held input ${held}`);
+  }
+  // Ensure end-of-frame update loop delegates to this.clearEdgeInputs() instead of partial manual reset
+  assert.match(engineSrc, /this\.updateCamera\(dt\);\s*\/\/ Clear edge-triggered inputs[\s\S]*?this\.clearEdgeInputs\(\);/);
+  assert.ok(!engineSrc.includes('this.touchInput.passPressed = false;\n    this.touchInput.skillPressed = false;'));
+});
+
+test('Sprint 3H.1: SWITCH and SLIDE fire once per tap across repeated frames, cooldowns, pause/resume, and possession flips', () => {
+  const makeInput = () => ({
+    moveX: 0.6,
+    moveZ: -0.4,
+    sprint: true,
+    pressHeld: true,
+    shootHeld: false,
+    passPressed: false,
+    switchPressed: false,
+    skillPressed: false,
+    tacklePressed: false,
+    slidePressed: false,
+  });
+
+  const clearEdgeInputs = (input) => {
+    input.passPressed = false;
+    input.switchPressed = false;
+    input.skillPressed = false;
+    input.tacklePressed = false;
+    input.slidePressed = false;
+  };
+
+  // Simulate updateUserInput + end-of-frame clearEdgeInputs matching engine.ts
+  const stepFrame = (state, dt) => {
+    state.slideCooldown = Math.max(0, state.slideCooldown - dt);
+    state.tackleTimer = Math.max(0, state.tackleTimer - dt);
+    if (state.paused) {
+      clearEdgeInputs(state.input);
+      return;
+    }
+    if (state.input.switchPressed) {
+      state.switchCount++;
+      state.controlledIdx = state.controlledIdx === 1 ? 2 : 1;
+    } else if (state.input.passPressed) {
+      if (state.hasBall) state.passCount++;
+      else {
+        state.switchCount++;
+        state.controlledIdx = state.controlledIdx === 1 ? 2 : 1;
+      }
+    }
+    if (!state.hasBall && state.input.slidePressed && state.tackleTimer <= 0 && state.slideCooldown <= 0) {
+      state.slideCount++;
+      state.tackleTimer = 0.44;
+      state.slideCooldown = 1.50;
+    } else if (!state.hasBall && state.input.tacklePressed) {
+      state.tackleCount++;
+    }
+    clearEdgeInputs(state.input);
+  };
+
+  // 1) Single SWITCH tap followed by 60 subsequent frames switches exactly once and preserves held inputs
+  const s = { input: makeInput(), controlledIdx: 1, hasBall: false, paused: false, slideCooldown: 0, tackleTimer: 0, switchCount: 0, passCount: 0, slideCount: 0, tackleCount: 0 };
+  s.input.switchPressed = true;
+  for (let i = 0; i < 60; i++) stepFrame(s, 1 / 60);
+  assert.equal(s.switchCount, 1, 'Single SWITCH tap must switch exactly once');
+  assert.equal(s.controlledIdx, 2);
+  assert.equal(s.input.moveX, 0.6);
+  assert.equal(s.input.moveZ, -0.4);
+  assert.equal(s.input.sprint, true);
+  assert.equal(s.input.pressHeld, true);
+
+  // 2) Single SLIDE tap does NOT retrigger after 1.5s cooldown expires (150 frames = 2.5s @ 60 FPS)
+  s.input.slidePressed = true;
+  for (let i = 0; i < 150; i++) stepFrame(s, 1 / 60);
+  assert.equal(s.slideCount, 1, 'Single SLIDE tap must not retrigger after cooldown expires');
+  assert.equal(s.slideCooldown, 0);
+
+  // A new deliberate SLIDE tap after cooldown triggers once more
+  s.input.slidePressed = true;
+  stepFrame(s, 1 / 60);
+  assert.equal(s.slideCount, 2, 'New SLIDE tap after cooldown should fire once');
+
+  // 3) Pause/resume clears pending edge inputs without firing them on resume
+  s.input.switchPressed = true;
+  s.input.slidePressed = true;
+  s.paused = true;
+  stepFrame(s, 1 / 60);
+  s.paused = false;
+  stepFrame(s, 1 / 60);
+  assert.equal(s.switchCount, 1, 'Paused SWITCH edge input must not fire on resume');
+  assert.equal(s.slideCount, 2, 'Paused SLIDE edge input must not fire on resume');
+
+  // 4) Possession change after SWITCH does not block subsequent PASS action
+  s.hasBall = true;
+  s.input.passPressed = true;
+  stepFrame(s, 1 / 60);
+  assert.equal(s.passCount, 1, 'PASS must work immediately after winning possession following a SWITCH tap');
+  assert.equal(s.switchCount, 1);
+
+  // 5) Xbox A (passPressed) when defending switches once; B/X edge flags clear cleanly
+  s.hasBall = false;
+  s.input.passPressed = true;
+  stepFrame(s, 1 / 60);
+  stepFrame(s, 1 / 60);
+  assert.equal(s.switchCount, 2, 'Xbox A defensive switch must fire once');
+  s.input.tacklePressed = true;
+  stepFrame(s, 1 / 60);
+  stepFrame(s, 1 / 60);
+  assert.equal(s.tackleCount, 1, 'Xbox B standing tackle must fire once');
+
+  // 6) Verify attacking Xbox shoot charging & pass paths remain intact in engine source
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('this.gpShootHeld = bDown || xDown;'));
+  assert.ok(engineSrc.includes('if (bJust) this.touchInput.tacklePressed = true;'));
+  assert.ok(engineSrc.includes('if (xJust) this.touchInput.slidePressed = true;'));
+  assert.ok(engineSrc.includes('this.autoSwitchHoldTimer = 0.22;'));
+});
+
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

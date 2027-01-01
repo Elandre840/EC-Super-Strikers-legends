@@ -1352,10 +1352,8 @@ export class StreetFootballEngine {
     this.updateVisuals(dt);
     this.updateCamera(dt);
 
-    // Clear edge-triggered inputs
-    this.touchInput.passPressed = false;
-    this.touchInput.skillPressed = false;
-    this.touchInput.tacklePressed = false;
+    // Clear edge-triggered inputs (pass, switch, skill, tackle, slide)
+    this.clearEdgeInputs();
 
     if (this.timeRemaining <= 0) {
       this.finishMatch();
