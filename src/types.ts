@@ -167,6 +167,22 @@ export interface LiveHUDState {
   teamSize: TeamSize;
 }
 
+export interface PerformanceDiagnosticsSnapshot {
+  currentFps: number;
+  rollingFps: number;
+  averageFrameMs: number;
+  maxFrameMs: number;
+  frameSpikes: number;
+  simulationUpdatesPerSecond: number;
+  simulationDeltaMs: number;
+  sampleCount: number;
+  graphicsProfile: 'high' | 'balanced' | 'low';
+  devicePixelRatio: number;
+  rendererWidth: number;
+  rendererHeight: number;
+  heapUsedMb: number | null;
+}
+
 export interface CommentaryLine {
   id: number;
   line: string;

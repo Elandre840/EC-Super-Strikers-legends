@@ -24,6 +24,7 @@ import {
   HometownWorld,
   LiveHUDState,
   MatchSummary,
+  PerformanceDiagnosticsSnapshot,
   PlayerProfile,
   RANK_LADDER,
   ScoutingReport,
@@ -104,6 +105,8 @@ export default function App() {
   const [tournament, setTournament] = useState<TournamentState | null>(() => loadTournament());
   const [squadSelection, setSquadSelection] = useState<SquadSelectionState>(() => loadSquadSelection());
   const [cameraSettings, setCameraSettingsState] = useState<CameraSettings>(() => loadCameraSettings());
+  const [performanceDiagnosticsEnabled, setPerformanceDiagnosticsEnabled] = useState(false);
+  const [performanceSnapshot, setPerformanceSnapshot] = useState<PerformanceDiagnosticsSnapshot | null>(null);
   const [squadModalOpen, setSquadModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HubTab>('play');
@@ -360,6 +363,7 @@ export default function App() {
         onHUDUpdate: (nextHud) => setHud(nextHud),
         onCommentaryEvent: requestAICommentary,
         onMatchEnd: handleMatchEnd,
+        onPerformanceUpdate: setPerformanceSnapshot,
       },
     );
     engine.setCameraSettings(cameraSettings);
@@ -382,6 +386,12 @@ export default function App() {
     const next = saveCameraSettings({ ...cameraSettings, [key]: value });
     setCameraSettingsState(next);
     engineRef.current?.setCameraSettings(next);
+  };
+
+  const handlePerformanceDiagnosticsChange = (enabled: boolean) => {
+    setPerformanceDiagnosticsEnabled(enabled);
+    setPerformanceSnapshot(null);
+    engineRef.current?.setPerformanceDiagnosticsEnabled(enabled);
   };
 
   const handleSaveWorld = (next: HometownWorld) => {
@@ -1228,6 +1238,19 @@ export default function App() {
             />
           )}
 
+      {inMatchView && performanceDiagnosticsEnabled && !hud.paused && hud.phase !== 'fulltime' && (
+        <aside aria-label="Performance diagnostics" className="pointer-events-none fixed z-30 left-2 top-16 sm:left-4 sm:top-20 max-w-[min(21rem,calc(100vw-1rem))] rounded-lg border border-white/15 bg-[#090b0f]/90 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-white/90 shadow-lg">
+          <div className="font-bold text-[#ffe08a]">Performance · {performanceSnapshot?.graphicsProfile?.toUpperCase() ?? 'sampling'}</div>
+          {performanceSnapshot ? <>
+            <div>FPS {performanceSnapshot.currentFps.toFixed(0)} · rolling {performanceSnapshot.rollingFps.toFixed(1)}</div>
+            <div>Frame avg {performanceSnapshot.averageFrameMs.toFixed(1)} ms · max {performanceSnapshot.maxFrameMs.toFixed(1)} ms</div>
+            <div>Spikes &gt;33 ms {performanceSnapshot.frameSpikes} / {performanceSnapshot.sampleCount} · sim {performanceSnapshot.simulationUpdatesPerSecond.toFixed(1)} updates/s</div>
+            <div>Simulation Δ {performanceSnapshot.simulationDeltaMs.toFixed(1)} ms · DPR {performanceSnapshot.devicePixelRatio.toFixed(2)}</div>
+            <div>Renderer {performanceSnapshot.rendererWidth}×{performanceSnapshot.rendererHeight} · JS heap {performanceSnapshot.heapUsedMb === null ? 'unsupported' : `${performanceSnapshot.heapUsedMb.toFixed(1)} MB`}</div>
+          </> : <div>Collecting frame samples…</div>}
+        </aside>
+      )}
+
           {/* Pause Overlay */}
           {hud.paused && (
             <div className="pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/82 flex items-center justify-center p-3 sm:p-6">
@@ -1288,6 +1311,15 @@ export default function App() {
                     </label>
                   </div>
                 </section>
+                <label className="flex items-center gap-3 border-t border-white/10 pt-4 text-left text-sm text-white">
+                  <input
+                    type="checkbox"
+                    checked={performanceDiagnosticsEnabled}
+                    onChange={(event) => handlePerformanceDiagnosticsChange(event.target.checked)}
+                    className="h-4 w-4 accent-[#f2b72c]"
+                  />
+                  <span><span className="block font-semibold">Performance diagnostics</span><span className="text-xs text-[#a8adba]">Show frame timing while playing</span></span>
+                </label>
               </div>
             </div>
           )}

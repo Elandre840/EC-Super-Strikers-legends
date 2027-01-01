@@ -28,6 +28,8 @@ import {
   getNormalizedMovementComponent,
   getTurnSeverity,
 } from '../src/game/movementTuning.mjs';
+import { clearInputForResume, clampFrameDelta } from '../src/game/simulationTiming.mjs';
+import { PerformanceDiagnostics, PERFORMANCE_SAMPLE_CAPACITY } from '../src/game/performanceDiagnostics.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -480,11 +482,11 @@ test('Movement pace, acceleration, turns, analog precision, dribbling, and FPS c
 });
 
 // 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)
-test('Swept GK save + point-blank fallback fires exactly once across 20/30/60 FPS', () => {
+test('Swept GK save + point-blank fallback fires exactly once across 20/30/60/90/120 FPS', () => {
   const halfW = 18.7;
   const gkX = halfW - 2.45;
   const planeX = gkX - 0.18;
-  for (const fps of [20, 30, 60]) {
+  for (const fps of [20, 30, 60, 90, 120]) {
     const dt = 1 / fps;
     let bx = halfW - 2.0;
     let prevBx = bx;
@@ -530,7 +532,7 @@ test('Ball-side tackling favors front/side challenges and restricts from-behind 
 });
 
 // 6. Curl Trajectory & FPS Consistency
-test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60 FPS)', () => {
+test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60/90/120 FPS)', () => {
   const sim = (fps) => {
     const halfW = 18.7;
     const goalHalfW = 3.05;
@@ -546,7 +548,7 @@ test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60 F
     let vy = 7.8 * (2.4 / 2.3);
     let vz = (dz / dist) * power;
     let spin = -(2.25 + 0.20);
-    const dt = 1 / fps;
+    const dt = clampFrameDelta(1 / fps);
     for (let i = 0; i < fps * 3; i++) {
       const spd = Math.hypot(vx, vz);
       if (spd > 2) {
@@ -579,9 +581,13 @@ test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60 F
   const z20 = sim(20);
   const z30 = sim(30);
   const z60 = sim(60);
+  const z90 = sim(90);
+  const z120 = sim(120);
   assert.ok(z60 > 1.8 && z60 < 2.97, `Corner shot out of expected band: ${z60}`);
   assert.ok(Math.abs(z20 - z60) < 0.08, `20 vs 60 FPS drift too high: ${z20} vs ${z60}`);
   assert.ok(Math.abs(z30 - z60) < 0.05, `30 vs 60 FPS drift too high: ${z30} vs ${z60}`);
+  assert.ok(Math.abs(z90 - z60) < 0.04, `90 vs 60 FPS drift too high: ${z90} vs ${z60}`);
+  assert.ok(Math.abs(z120 - z60) < 0.04, `120 vs 60 FPS drift too high: ${z120} vs ${z60}`);
 });
 
 // 7. Match Lifecycle & Community Cup Progression (incl. Draw Replay)
@@ -664,6 +670,77 @@ test('Controller mappings, touch buttons, Striker Card export, and offline stora
   for (const key of ['ecss_profile_v1', 'ecss_stats_v1', 'ecss_world_v1', 'ecss_tournament_v1', 'ecss_squad_selection_v1']) {
     assert.ok(storageSrc.includes(key), `Missing storage key: ${key}`);
   }
+});
+
+// 11. Frame timing, pause/background resume and diagnostics
+test('Production delta clamp preserves 20–120 FPS cadence and caps stalls safely', () => {
+  for (const fps of [20, 30, 60, 90, 120]) {
+    const dt = clampFrameDelta(1 / fps);
+    assert.ok(Math.abs(dt - 1 / fps) < 1e-9, `${fps} FPS delta changed: ${dt}`);
+    const simulatedSeconds = Array.from({ length: fps * 10 }, () => dt).reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(simulatedSeconds - 10) < 1e-8, `${fps} FPS timer drift: ${simulatedSeconds}`);
+  }
+  assert.equal(clampFrameDelta(2.5), 0.05);
+  assert.equal(clampFrameDelta(Number.NaN), 0.001);
+});
+
+test('Production resume reset clears movement, held actions and edge-triggered inputs', () => {
+  const input = { moveX: 1, moveZ: -1, sprint: true, pressHeld: true, shootHeld: true, passPressed: true, switchPressed: true, skillPressed: true, tacklePressed: true, slidePressed: true };
+  assert.equal(clearInputForResume(input), input);
+  assert.deepEqual(input, { moveX: 0, moveZ: 0, sprint: false, pressHeld: false, shootHeld: false, passPressed: false, switchPressed: false, skillPressed: false, tacklePressed: false, slidePressed: false });
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes("document.addEventListener('visibilitychange', this.onVisibilityChangeBound)"));
+  assert.ok(engineSrc.includes("document.removeEventListener('visibilitychange', this.onVisibilityChangeBound)"));
+  assert.ok(engineSrc.includes('if (this.disposed || this.loopRunning || document.hidden) return;'));
+  assert.ok(engineSrc.includes('this.prevTime = performance.now();'));
+  assert.ok(engineSrc.includes('this.gpPrevButtons.fill(false);'));
+});
+
+test('Frame-rate timing helpers preserve movement, camera, tackle and match timer durations', () => {
+  for (const fps of [20, 30, 60, 90, 120]) {
+    const dt = clampFrameDelta(1 / fps);
+    let velocity = 0;
+    for (let i = 0; i < fps * 2; i++) velocity = dampMovementVelocity(velocity, 6, 7.5, dt);
+    assert.ok(Math.abs(velocity - 6 * (1 - Math.exp(-15))) < 1e-8, `movement differs at ${fps} FPS`);
+    let cameraValue = 0;
+    for (let i = 0; i < fps * 2; i++) cameraValue = dampCameraValue(cameraValue, 12, 4.5, dt);
+    assert.ok(Math.abs(cameraValue - 12 * (1 - Math.exp(-9))) < 1e-8, `camera differs at ${fps} FPS`);
+    let timer = 1.75;
+    for (let i = 0; i < fps * 2; i++) timer = Math.max(0, timer - dt);
+    assert.equal(timer, 0, `tackle/recovery timer differs at ${fps} FPS`);
+  }
+});
+
+test('Diagnostics stay disabled by default, bounded to 120 frames, and report near 2 Hz', () => {
+  const diagnostics = new PerformanceDiagnostics();
+  const metadata = { graphicsProfile: 'balanced', devicePixelRatio: 1.5, rendererWidth: 800, rendererHeight: 450, heapUsedMb: null };
+  assert.equal(diagnostics.enabled, false);
+  assert.equal(diagnostics.recordFrame(16, 1, 0.016, 16, metadata), null);
+  assert.equal(diagnostics.count, 0);
+  diagnostics.setEnabled(true, 0);
+  let snapshot = null;
+  for (let i = 1; i <= 300; i++) snapshot = diagnostics.recordFrame(i % 40 === 0 ? 40 : 16.67, 1, 0.01667, i * (1000 / 60), metadata) ?? snapshot;
+  assert.equal(diagnostics.count, PERFORMANCE_SAMPLE_CAPACITY);
+  assert.equal(diagnostics.frameTimes.length, PERFORMANCE_SAMPLE_CAPACITY);
+  assert.ok(snapshot);
+  assert.equal(snapshot.sampleCount, PERFORMANCE_SAMPLE_CAPACITY);
+  assert.equal(snapshot.graphicsProfile, 'balanced');
+  assert.equal(snapshot.heapUsedMb, null);
+  assert.ok(snapshot.frameSpikes <= PERFORMANCE_SAMPLE_CAPACITY);
+  diagnostics.setEnabled(false, 6000);
+  assert.equal(diagnostics.recordFrame(16, 1, 0.016, 7000, metadata), null);
+  assert.equal(diagnostics.count, PERFORMANCE_SAMPLE_CAPACITY);
+});
+
+test('Existing adaptive graphics and offline storage configurations remain present', () => {
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('maxDpr: 1.0'));
+  assert.ok(engineSrc.includes('maxDpr: 1.5'));
+  assert.ok(engineSrc.includes('maxDpr: 2.0'));
+  assert.ok(engineSrc.includes('this.renderer.setPixelRatio(Math.min(rawDpr, this.graphicsConfig.maxDpr))'));
+  assert.ok(engineSrc.includes('this.particlesNeedFlush'));
+  const storageSrc = read('src/game/storage.ts');
+  assert.ok(storageSrc.includes('localStorage'));
 });
 
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

@@ -8,6 +8,7 @@ import {
   HometownWorld,
   LiveHUDState,
   MatchSummary,
+  PerformanceDiagnosticsSnapshot,
   PlayerProfile,
   RosterPlayer,
   TeamSize,
@@ -39,6 +40,8 @@ import {
   getNormalizedMovementComponent,
   getTurnSeverity,
 } from './movementTuning.mjs';
+import { clearInputForResume, clampFrameDelta } from './simulationTiming.mjs';
+import { PerformanceDiagnostics } from './performanceDiagnostics.mjs';
 
 export interface EngineCallbacks {
   onHUDUpdate: (hud: LiveHUDState) => void;
@@ -51,6 +54,7 @@ export interface EngineCallbacks {
     minute: number;
   }) => void;
   onMatchEnd: (summary: MatchSummary) => void;
+  onPerformanceUpdate: (snapshot: PerformanceDiagnosticsSnapshot) => void;
 }
 
 export interface EngineConfig {
@@ -239,7 +243,16 @@ export class StreetFootballEngine {
   private isSoftwareGl: boolean;
   private graphicsConfig: GraphicsProfileConfig;
   private frameId = 0;
+  private loopRunning = false;
   private disposed = false;
+  private performanceDiagnostics = new PerformanceDiagnostics();
+  private performanceMetadata = {
+    graphicsProfile: 'low' as GraphicsProfile,
+    devicePixelRatio: 1,
+    rendererWidth: 0,
+    rendererHeight: 0,
+    heapUsedMb: null as number | null,
+  };
 
   private callbacks: EngineCallbacks;
   private config: EngineConfig;
@@ -385,6 +398,7 @@ export class StreetFootballEngine {
   private onKeyUpBound: (e: KeyboardEvent) => void;
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
+  private onVisibilityChangeBound: () => void;
 
   constructor(container: HTMLElement, config: EngineConfig, callbacks: EngineCallbacks) {
     this.container = container;
@@ -503,9 +517,19 @@ export class StreetFootballEngine {
     this.onContextLostBound = (e) => {
       e.preventDefault();
       this.stopLoop();
+      this.clearInputsAfterSuspend();
     };
     this.onContextRestoredBound = () => {
-      if (!this.disposed) this.startLoop();
+      if (!this.disposed && !document.hidden) this.startLoop();
+    };
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden) {
+        this.stopLoop();
+        this.clearInputsAfterSuspend();
+      } else if (!this.disposed) {
+        this.clearInputsAfterSuspend();
+        this.startLoop();
+      }
     };
 
     window.addEventListener('resize', this.onResizeBound);
@@ -513,6 +537,7 @@ export class StreetFootballEngine {
     window.addEventListener('keyup', this.onKeyUpBound);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
 
     this.prevTime = performance.now();
     this.startLoop();
@@ -937,6 +962,24 @@ export class StreetFootballEngine {
     this.cameraSettings = normalizeCameraSettings(settings);
   }
 
+  public setPerformanceDiagnosticsEnabled(enabled: boolean) {
+    this.performanceDiagnostics.setEnabled(enabled, performance.now());
+  }
+
+  private clearInputsAfterSuspend() {
+    clearInputForResume(this.touchInput);
+    this.keys.clear();
+    this.gpMoveX = 0;
+    this.gpMoveZ = 0;
+    this.gpSprint = false;
+    this.gpPressHeld = false;
+    this.gpShootHeld = false;
+    this.gpPrevButtons.fill(false);
+    this.shotCharge = 0;
+    this.wasShootHeld = false;
+    this.clearEdgeInputs();
+  }
+
   public triggerTouchAction(action: 'pass' | 'switch' | 'skill' | 'tackle' | 'slide') {
     soundEngine.unlock();
     if (this.phase !== 'playing' || this.paused) return;
@@ -1074,15 +1117,30 @@ export class StreetFootballEngine {
   }
 
   private startLoop() {
+    if (this.disposed || this.loopRunning || document.hidden) return;
+    this.loopRunning = true;
+    this.prevTime = performance.now();
     const tick = () => {
-      if (this.disposed) return;
+      if (this.disposed || !this.loopRunning) return;
       const now = performance.now();
       const rawDt = (now - this.prevTime) / 1000;
       this.prevTime = now;
-      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      const dt = clampFrameDelta(rawDt);
 
       this.update(dt);
       this.renderer.render(this.scene, this.camera);
+      if (this.performanceDiagnostics.enabled) {
+        const memory = (performance as Performance & { memory?: { usedJSHeapSize?: number } }).memory;
+        this.performanceMetadata.graphicsProfile = this.graphicsConfig.profile;
+        this.performanceMetadata.devicePixelRatio = window.devicePixelRatio || 1;
+        this.performanceMetadata.rendererWidth = this.renderer.domElement.clientWidth;
+        this.performanceMetadata.rendererHeight = this.renderer.domElement.clientHeight;
+        this.performanceMetadata.heapUsedMb = typeof memory?.usedJSHeapSize === 'number'
+          ? memory.usedJSHeapSize / (1024 * 1024)
+          : null;
+        const snapshot = this.performanceDiagnostics.recordFrame(rawDt * 1000, 1, dt, now, this.performanceMetadata);
+        if (snapshot) this.callbacks.onPerformanceUpdate(snapshot);
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -1123,6 +1181,7 @@ export class StreetFootballEngine {
   }
 
   private stopLoop() {
+    this.loopRunning = false;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
   }
@@ -1135,6 +1194,7 @@ export class StreetFootballEngine {
     window.removeEventListener('keyup', this.onKeyUpBound);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
 
     if (this.arena) this.arena.dispose();
     this.players.forEach((p) => p.rig.dispose());
