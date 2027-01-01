@@ -597,14 +597,14 @@ export class StreetFootballEngine {
 
     // Sprint 1 expanded pitch dimensions (proportional for 3v3 & 5v5)
     if (is5v5) {
-      this.halfW = isStreet ? 15.6 : 18.2;
-      this.halfH = isStreet ? 9.8 : 11.4;
+      this.halfW = isStreet ? 16.1 : 18.7;
+      this.halfH = isStreet ? 10.1 : 11.7;
       this.goalHalfWidth = isStreet ? 2.7 : 3.05;
       this.goalHeight = isStreet ? 2.15 : 2.4;
       this.goalDepth = 1.75;
     } else {
-      this.halfW = isStreet ? 12.8 : 15.4;
-      this.halfH = isStreet ? 7.9 : 9.6;
+      this.halfW = isStreet ? 13.3 : 15.9;
+      this.halfH = isStreet ? 8.2 : 9.9;
       this.goalHalfWidth = isStreet ? 2.35 : 2.75;
       this.goalHeight = isStreet ? 2.05 : 2.3;
       this.goalDepth = 1.65;

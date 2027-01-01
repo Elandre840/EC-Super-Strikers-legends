@@ -122,10 +122,10 @@ test('Squad lineup normalization preserves hero, GK, uniqueness and exact count'
 // 3. Match Formats, Difficulty Curves & GK Reach
 test('All 4 formats and 3 difficulty levels satisfy reach, speed and interception bounds', () => {
   const formats = [
-    { name: '3v3 Quick', teamSize: 3, mode: 'quick', halfW: 15.4, halfH: 9.6, goalHalfW: 2.75, fmtMax: 1.98, dur: 90, players: 6, intR: 0.76 },
-    { name: '3v3 Street', teamSize: 3, mode: 'street', halfW: 12.8, halfH: 7.9, goalHalfW: 2.35, fmtMax: 1.98, dur: 60, players: 6, intR: 0.68 },
-    { name: '5v5 Quick', teamSize: 5, mode: 'quick', halfW: 18.2, halfH: 11.4, goalHalfW: 3.05, fmtMax: 2.15, dur: 90, players: 10, intR: 0.76 },
-    { name: '5v5 Street', teamSize: 5, mode: 'street', halfW: 15.6, halfH: 9.8, goalHalfW: 2.70, fmtMax: 2.15, dur: 60, players: 10, intR: 0.76 },
+    { name: '3v3 Quick', teamSize: 3, mode: 'quick', halfW: 15.9, halfH: 9.9, goalHalfW: 2.75, fmtMax: 1.98, dur: 90, players: 6, intR: 0.76 },
+    { name: '3v3 Street', teamSize: 3, mode: 'street', halfW: 13.3, halfH: 8.2, goalHalfW: 2.35, fmtMax: 1.98, dur: 60, players: 6, intR: 0.68 },
+    { name: '5v5 Quick', teamSize: 5, mode: 'quick', halfW: 18.7, halfH: 11.7, goalHalfW: 3.05, fmtMax: 2.15, dur: 90, players: 10, intR: 0.76 },
+    { name: '5v5 Street', teamSize: 5, mode: 'street', halfW: 16.1, halfH: 10.1, goalHalfW: 2.70, fmtMax: 2.15, dur: 60, players: 10, intR: 0.76 },
   ];
   for (const f of formats) {
     const reach = Math.min(f.fmtMax, f.goalHalfW * 0.72);
@@ -143,6 +143,87 @@ test('All 4 formats and 3 difficulty levels satisfy reach, speed and interceptio
     assert.ok(Math.min(7.2 * d.mult, 8.06) <= 8.06);
     assert.ok(Math.min(d.mult, 1.12) <= 1.12);
   }
+});
+
+test('Expanded pitch formats preserve formation, field, goal, restart, pass, keeper, and control bounds', () => {
+  const formats = [
+    { name: '3v3 Quick', teamSize: 3, street: false, halfW: 15.9, halfH: 9.9, goalHalfW: 2.75, goalHeight: 2.3 },
+    { name: '3v3 Street', teamSize: 3, street: true, halfW: 13.3, halfH: 8.2, goalHalfW: 2.35, goalHeight: 2.05 },
+    { name: '5v5 Quick', teamSize: 5, street: false, halfW: 18.7, halfH: 11.7, goalHalfW: 3.05, goalHeight: 2.4 },
+    { name: '5v5 Street', teamSize: 5, street: true, halfW: 16.1, halfH: 10.1, goalHalfW: 2.70, goalHeight: 2.15 },
+  ];
+  const engineSrc = read('src/game/engine.ts');
+  const arenaSrc = read('src/game/arena.ts');
+  for (const f of formats) {
+    assert.ok(Math.abs(f.halfW * 2 - ({ '3v3 Quick': 31.8, '3v3 Street': 26.6, '5v5 Quick': 37.4, '5v5 Street': 32.2 }[f.name])) < 1e-9);
+    assert.ok(Math.abs(f.halfH * 2 - ({ '3v3 Quick': 19.8, '3v3 Street': 16.4, '5v5 Quick': 23.4, '5v5 Street': 20.2 }[f.name])) < 1e-9);
+
+    // Match rebuild's existing relative formation coordinates and keeper placement.
+    const formation = f.teamSize === 5
+      ? [
+          [-f.halfW + 1.4, 0, true], [-f.halfW * 0.50, 0, false],
+          [-f.halfW * 0.24, -f.halfH * 0.48, false], [-f.halfW * 0.24, f.halfH * 0.48, false],
+          [-f.halfW * 0.11, 0.5, false], [f.halfW - 1.4, 0, true],
+          [f.halfW * 0.50, 0, false], [f.halfW * 0.24, -f.halfH * 0.48, false],
+          [f.halfW * 0.24, f.halfH * 0.48, false], [f.halfW * 0.11, -0.5, false],
+        ]
+      : [
+          [-f.halfW + 1.35, 0, true], [-f.halfW * 0.36, -f.halfH * 0.30, false],
+          [-f.halfW * 0.14, f.halfH * 0.14, false], [f.halfW - 1.35, 0, true],
+          [f.halfW * 0.36, f.halfH * 0.30, false], [f.halfW * 0.14, -f.halfH * 0.14, false],
+        ];
+    for (const [x, z, isKeeper] of formation) {
+      assert.ok(Math.abs(x) <= f.halfW - 0.45, `${f.name} formation player outside X boundary: ${x}`);
+      if (isKeeper) assert.ok(Math.abs(z) <= f.goalHalfW - 0.38, `${f.name} goalkeeper outside goal box lane`);
+      else assert.ok(Math.abs(z) <= f.halfH - 0.45, `${f.name} formation player outside Z boundary: ${z}`);
+    }
+    for (let i = 0; i < formation.length; i++) {
+      for (let j = i + 1; j < formation.length; j++) {
+        const spacing = Math.hypot(formation[i][0] - formation[j][0], formation[i][1] - formation[j][1]);
+        assert.ok(spacing > 0.85, `${f.name} formation has overlapping initial players`);
+      }
+    }
+
+    // Keeper home positions and playable player/ball clamps remain valid at expanded edges.
+    const homeKeeperX = -(f.halfW - (f.teamSize === 5 ? 1.4 : 1.35));
+    const keeperMinX = -f.halfW + 0.55;
+    const keeperMaxX = -f.halfW + 2.95;
+    assert.ok(homeKeeperX >= keeperMinX && homeKeeperX <= keeperMaxX, `${f.name} home keeper initial position`);
+    const playerEdgeX = Math.max(-f.halfW + 0.45, Math.min(f.halfW - 0.45, f.halfW + 50));
+    assert.equal(playerEdgeX, f.halfW - 0.45, `${f.name} outfield movement clamp`);
+    const playerEdgeZ = Math.max(-f.halfH + 0.45, Math.min(f.halfH - 0.45, f.halfH + 50));
+    assert.equal(playerEdgeZ, f.halfH - 0.45, `${f.name} outfield movement clamp`);
+    const ballSideEdge = f.halfH - 0.23;
+    assert.equal(Math.max(-f.halfH + 0.23, Math.min(f.halfH - 0.23, f.halfH + 1)), ballSideEdge, `${f.name} ball sideline bound`);
+    const goalPlaneX = f.halfW + 0.23 * 0.6;
+    const insideGoalMouth = Math.abs(0) < f.goalHalfW - 0.08 && 0.5 < f.goalHeight - 0.08;
+    const justOutsideGoalMouth = Math.abs(f.goalHalfW - 0.04) < f.goalHalfW - 0.08;
+    assert.ok(goalPlaneX > f.halfW && insideGoalMouth, `${f.name} centered goal detection remains valid`);
+    assert.equal(justOutsideGoalMouth, false, `${f.name} off-target endline should remain a rebound`);
+  }
+
+  assert.ok(engineSrc.includes('this.halfW = isStreet ? 16.1 : 18.7;'));
+  assert.ok(engineSrc.includes('this.halfH = isStreet ? 10.1 : 11.7;'));
+  assert.ok(engineSrc.includes('this.halfW = isStreet ? 13.3 : 15.9;'));
+  assert.ok(engineSrc.includes('this.halfH = isStreet ? 8.2 : 9.9;'));
+  assert.ok(engineSrc.includes('this.goalHalfWidth = isStreet ? 2.7 : 3.05;'));
+  assert.ok(engineSrc.includes('this.goalHeight = isStreet ? 2.15 : 2.4;'));
+  assert.ok(engineSrc.includes('this.goalHalfWidth = isStreet ? 2.35 : 2.75;'));
+  assert.ok(engineSrc.includes('this.goalHeight = isStreet ? 2.05 : 2.3;'));
+  assert.ok(engineSrc.includes('p.x = THREE.MathUtils.clamp(p.x, -this.halfW + 0.45, this.halfW - 0.45);'));
+  assert.ok(engineSrc.includes('this.bz = -this.halfH + this.ballRadius;'));
+  assert.ok(engineSrc.includes('this.bz = this.halfH - this.ballRadius;'));
+  assert.ok(engineSrc.includes('this.bx > this.halfW + this.ballRadius * 0.6'));
+  assert.ok(engineSrc.includes('this.bx < -this.halfW - this.ballRadius * 0.6'));
+  assert.ok(engineSrc.includes('p.z = THREE.MathUtils.clamp(p.z, -(this.goalHalfWidth - 0.38), this.goalHalfWidth - 0.38);'));
+  assert.ok(engineSrc.includes('this.bx = 0;') && engineSrc.includes('this.bz = 0;'));
+  assert.ok(engineSrc.includes("kickoffTeam === 'home' ? -1.45 : -2.8"));
+  assert.ok(engineSrc.includes("kickoffTeam === 'away' ? 1.45 : 2.8"));
+  assert.ok(engineSrc.includes('computePassInterceptPoint('));
+  assert.ok(engineSrc.includes('target.receiverState = \'anticipating\';'));
+  assert.ok(engineSrc.includes("Defending: B = Standing Tackle, X = Slide Tackle"));
+  assert.ok(engineSrc.includes('calculateGoalkeeperSaveProbability({'));
+  assert.ok(arenaSrc.includes('new THREE.PlaneGeometry(halfW * 2 + 1.8, halfH * 2 + 1.6)'));
 });
 
 test('Live goalkeeper save probability covers difficulty, shot conditions, clamps, and one decision per shot', () => {
@@ -221,10 +302,10 @@ test('Camera settings validate bounds, persist offline, and fall back safely', (
 
 test('Camera target modes frame all formats and smooth mode, switch, kickoff, and goal changes', () => {
   const formats = [
-    { teamSize: 3, isStreet: false, halfW: 15.4, halfH: 9.6 },
-    { teamSize: 3, isStreet: true, halfW: 12.8, halfH: 7.9 },
-    { teamSize: 5, isStreet: false, halfW: 18.2, halfH: 11.4 },
-    { teamSize: 5, isStreet: true, halfW: 15.6, halfH: 9.8 },
+    { teamSize: 3, isStreet: false, halfW: 15.9, halfH: 9.9 },
+    { teamSize: 3, isStreet: true, halfW: 13.3, halfH: 8.2 },
+    { teamSize: 5, isStreet: false, halfW: 18.7, halfH: 11.7 },
+    { teamSize: 5, isStreet: true, halfW: 16.1, halfH: 10.1 },
   ];
   const players = [
     { x: -3, z: -1 }, { x: -1, z: 1 }, { x: 1, z: -1 }, { x: 3, z: 1 },
@@ -244,31 +325,31 @@ test('Camera target modes frame all formats and smooth mode, switch, kickoff, an
   }
 
   const sideSettings = normalizeCameraSettings({ mode: 'side', zoom: 1, height: 0, smoothing: 4.5 });
-  updateCameraTarget(target, sideSettings, 3, false, 15.4, 9.6, 'playing', 4, -5, 4, -5, players);
+  updateCameraTarget(target, sideSettings, 3, false, 15.9, 9.9, 'playing', 4, -5, 4, -5, players);
   const sideCameraZ = target.z;
-  updateCameraTarget(target, sideSettings, 3, false, 15.4, 9.6, 'playing', 4, 5, 4, 5, players);
+  updateCameraTarget(target, sideSettings, 3, false, 15.9, 9.9, 'playing', 4, 5, 4, 5, players);
   assert.equal(target.z, sideCameraZ, 'Side camera should keep a fixed sideline distance');
   assert.equal(target.lookZ, 0, 'Side camera should retain its elevated sideline angle');
 
   const settings = normalizeCameraSettings({ mode: 'follow', zoom: 1, height: 0, smoothing: 4.5 });
-  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'playing', 0, 0, 2, 1, players);
+  updateCameraTarget(target, settings, 3, false, 15.9, 9.9, 'playing', 0, 0, 2, 1, players);
   const beforeSwitch = target.x;
   const followTarget = target.x;
-  updateCameraTarget(target, normalizeCameraSettings({ ...settings, mode: 'global' }), 3, false, 15.4, 9.6, 'playing', 0, 0, 2, 1, players);
+  updateCameraTarget(target, normalizeCameraSettings({ ...settings, mode: 'global' }), 3, false, 15.9, 9.9, 'playing', 0, 0, 2, 1, players);
   const globalTarget = target.x;
   const duringModeChange = dampCameraValue(followTarget, globalTarget, settings.smoothing, 1 / 60);
   assert.ok(Math.abs(duringModeChange - followTarget) < Math.abs(globalTarget - followTarget), 'Camera mode change should ease toward its target');
 
-  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'playing', 0, 0, -8, -3, players);
+  updateCameraTarget(target, settings, 3, false, 15.9, 9.9, 'playing', 0, 0, -8, -3, players);
   const afterSwitchTarget = target.x;
   const duringSwitch = dampCameraValue(beforeSwitch, afterSwitchTarget, settings.smoothing, 1 / 60);
   assert.ok(duringSwitch !== afterSwitchTarget, 'Player switch should transition instead of snap');
   assert.ok(Math.abs(duringSwitch - beforeSwitch) < Math.abs(afterSwitchTarget - beforeSwitch));
 
-  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'kickoff', 0, 0, -1.4, 0, players);
+  updateCameraTarget(target, settings, 3, false, 15.9, 9.9, 'kickoff', 0, 0, -1.4, 0, players);
   assert.ok(Math.abs(target.x) < 1.5, 'Kickoff target should settle near midfield');
   const kickoffX = target.x;
-  updateCameraTarget(target, settings, 3, false, 15.4, 9.6, 'goal', 15, 1, 11, 1, players);
+  updateCameraTarget(target, settings, 3, false, 15.9, 9.9, 'goal', 15, 1, 11, 1, players);
   assert.notEqual(target.x, kickoffX, 'Goal camera should retarget scoring action');
   const goalStep = dampCameraValue(kickoffX, target.x, settings.smoothing, 1 / 60);
   assert.ok(Math.abs(goalStep - kickoffX) < Math.abs(target.x - kickoffX), 'Goal transition should remain smoothed');
@@ -283,7 +364,7 @@ test('Camera target modes frame all formats and smooth mode, switch, kickoff, an
 
 // 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)
 test('Swept GK save + point-blank fallback fires exactly once across 20/30/60 FPS', () => {
-  const halfW = 18.2;
+  const halfW = 18.7;
   const gkX = halfW - 2.45;
   const planeX = gkX - 0.18;
   for (const fps of [20, 30, 60]) {
@@ -334,7 +415,7 @@ test('Ball-side tackling favors front/side challenges and restricts from-behind 
 // 6. Curl Trajectory & FPS Consistency
 test('Refined shooting curl stays on frame and frame-rate consistent (20/30/60 FPS)', () => {
   const sim = (fps) => {
-    const halfW = 18.2;
+    const halfW = 18.7;
     const goalHalfW = 3.05;
     const targetZ = goalHalfW * 0.80;
     const dx = 15;
