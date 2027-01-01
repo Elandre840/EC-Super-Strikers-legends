@@ -15,6 +15,10 @@ import { buildQonceArena, ArenaBuild } from './arena';
 import { createPlayerRig, PlayerRig } from './playerModel';
 import { soundEngine } from './sound';
 import { createBallTexture, createContactShadowTexture } from './textures';
+import {
+  calculateGoalkeeperSaveProbability,
+  claimGoalkeeperSaveDecision,
+} from './goalkeeperBalance.mjs';
 
 export interface EngineCallbacks {
   onHUDUpdate: (hud: LiveHUDState) => void;
@@ -3030,13 +3034,6 @@ export class StreetFootballEngine {
     const ballSpeed = Math.hypot(this.bvx, this.bvz);
     if (ballSpeed < 5.5) return false;
 
-    const baseAwayProb =
-      this.config.difficulty === 'rookie'
-        ? 0.46
-        : this.config.difficulty === 'legend'
-          ? 0.76
-          : 0.60;
-
     for (let i = 0; i < this.players.length; i++) {
       const gk = this.players[i];
       if (gk.role !== 'keeper' || gk.stunTimer > 0) continue;
@@ -3097,22 +3094,18 @@ export class StreetFootballEngine {
       if (this.activeShotId === 0) {
         this.activeShotId = this.nextShotId++;
       }
-      if (gk.lastEvalShotId === this.activeShotId) continue;
-      gk.lastEvalShotId = this.activeShotId;
+      if (!claimGoalkeeperSaveDecision(gk, this.activeShotId)) continue;
 
       const latRatio = THREE.MathUtils.clamp(latDist / maxLatReach, 0, 1);
       const heightRatio = THREE.MathUtils.clamp((hitY - 0.45) / Math.max(0.5, this.goalHeight - 0.45), 0, 1);
-      const speedPenalty =
-        ballSpeed > 15
-          ? -THREE.MathUtils.clamp((ballSpeed - 15) / 19, 0, 1) * 0.16
-          : THREE.MathUtils.clamp((15 - ballSpeed) / 10, 0, 1) * 0.08;
-      const pointBlankPenalty = isPointBlank ? -0.18 : 0;
-      const baseProb = gk.team === 'away' ? baseAwayProb : 0.62;
-      const saveChance = THREE.MathUtils.clamp(
-        baseProb - latRatio * 0.24 - heightRatio * 0.10 + speedPenalty + pointBlankPenalty + 0.04,
-        0.12,
-        0.90,
-      );
+      const saveChance = calculateGoalkeeperSaveProbability({
+        difficulty: this.config.difficulty,
+        keeperTeam: gk.team,
+        latRatio,
+        heightRatio,
+        ballSpeed,
+        isPointBlank,
+      });
 
       // Determine dive visual direction matched to right-hand-rule local X axis
       const sideDot = (hitZ - gk.z) * -Math.sin(gk.facing) + (hitX - gk.x) * Math.cos(gk.facing);

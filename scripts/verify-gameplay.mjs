@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  calculateGoalkeeperSaveProbability,
+  claimGoalkeeperSaveDecision,
+  clampGoalkeeperSaveProbability,
+  getGoalkeeperBaseSaveProbability,
+} from '../src/game/goalkeeperBalance.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -129,6 +135,51 @@ test('All 4 formats and 3 difficulty levels satisfy reach, speed and interceptio
     assert.ok(Math.min(7.2 * d.mult, 8.06) <= 8.06);
     assert.ok(Math.min(d.mult, 1.12) <= 1.12);
   }
+});
+
+test('Live goalkeeper save probability covers difficulty, shot conditions, clamps, and one decision per shot', () => {
+  const difficulties = [
+    { name: 'rookie', base: 0.38, central: 0.42, wide: 0.204, high: 0.32, fast: 0.26, pointBlank: 0.24 },
+    { name: 'regular', base: 0.50, central: 0.54, wide: 0.324, high: 0.44, fast: 0.38, pointBlank: 0.36 },
+    { name: 'legend', base: 0.66, central: 0.70, wide: 0.484, high: 0.60, fast: 0.54, pointBlank: 0.52 },
+  ];
+  const shot = (overrides = {}) => calculateGoalkeeperSaveProbability({
+    difficulty: 'regular',
+    keeperTeam: 'away',
+    latRatio: 0,
+    heightRatio: 0,
+    ballSpeed: 15,
+    isPointBlank: false,
+    ...overrides,
+  });
+  const assertChance = (actual, expected, label) => {
+    assert.ok(Math.abs(actual - expected) < 1e-12, `${label}: expected ${expected}, received ${actual}`);
+  };
+
+  for (const d of difficulties) {
+    assert.equal(getGoalkeeperBaseSaveProbability(d.name, 'away'), d.base);
+    assertChance(shot({ difficulty: d.name }), d.central, `${d.name} central shot`);
+    assertChance(shot({ difficulty: d.name, latRatio: 0.9 }), d.wide, `${d.name} wide shot`);
+    assertChance(shot({ difficulty: d.name, heightRatio: 1 }), d.high, `${d.name} high shot`);
+    assertChance(shot({ difficulty: d.name, ballSpeed: 34 }), d.fast, `${d.name} fast shot`);
+    assertChance(shot({ difficulty: d.name, isPointBlank: true }), d.pointBlank, `${d.name} point-blank shot`);
+  }
+
+  assert.equal(getGoalkeeperBaseSaveProbability('rookie', 'home'), 0.54);
+  assert.equal(getGoalkeeperBaseSaveProbability('regular', 'home'), 0.54);
+  assert.equal(getGoalkeeperBaseSaveProbability('legend', 'home'), 0.54);
+  assertChance(shot({ keeperTeam: 'home' }), 0.58, 'home goalkeeper central shot');
+
+  // Exercise both actual clamp endpoints through the shared production clamp.
+  assert.equal(clampGoalkeeperSaveProbability(-1), 0.12);
+  assert.equal(clampGoalkeeperSaveProbability(2), 0.90);
+  assertChance(shot({ difficulty: 'rookie', latRatio: 1, heightRatio: 1, ballSpeed: 34, isPointBlank: true }), 0.12, 'calculated lower clamp');
+
+  const keeper = { lastEvalShotId: -1 };
+  assert.equal(claimGoalkeeperSaveDecision(keeper, 42), true);
+  assert.equal(claimGoalkeeperSaveDecision(keeper, 42), false);
+  assert.equal(claimGoalkeeperSaveDecision(keeper, 43), true);
+  assert.equal(keeper.lastEvalShotId, 43);
 });
 
 // 4. Swept Collision: Point-Blank GK Fallback (20 / 30 / 60 FPS)
