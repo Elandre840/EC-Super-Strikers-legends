@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 interface TouchControlsProps {
   hasBall: boolean;
@@ -6,8 +6,12 @@ interface TouchControlsProps {
   onMoveChange: (mx: number, mz: number) => void;
   onShootHold: (held: boolean) => void;
   onPass: () => void;
+  onSwitch: () => void;
   onSkill: () => void;
   onSprint: (held: boolean) => void;
+  onPressHold: (held: boolean) => void;
+  onTackle: () => void;
+  onSlide: () => void;
 }
 
 function haptic(ms = 14) {
@@ -26,12 +30,42 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onMoveChange,
   onShootHold,
   onPass,
+  onSwitch,
   onSkill,
   onSprint,
+  onPressHold,
+  onTackle,
+  onSlide,
 }) => {
   const padRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<number | null>(null);
+  const shootHoldRef = useRef(onShootHold);
+  const pressHoldRef = useRef(onPressHold);
+  const sprintRef = useRef(onSprint);
+
+  useEffect(() => {
+    shootHoldRef.current = onShootHold;
+    pressHoldRef.current = onPressHold;
+    sprintRef.current = onSprint;
+  }, [onShootHold, onPressHold, onSprint]);
+
+  // Clear opposite-phase held buttons only when possession changes so nothing sticks
+  useEffect(() => {
+    if (hasBall) {
+      pressHoldRef.current(false);
+    } else {
+      shootHoldRef.current(false);
+    }
+  }, [hasBall]);
+
+  useEffect(() => {
+    return () => {
+      shootHoldRef.current(false);
+      pressHoldRef.current(false);
+      sprintRef.current(false);
+    };
+  }, []);
 
   const handlePadMove = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -102,60 +136,126 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
       {/* Right Thumb Action Buttons */}
       <div className="pointer-events-auto flex flex-col items-end gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              haptic(10);
-              onSprint(true);
-            }}
-            onPointerUp={() => onSprint(false)}
-            onPointerCancel={() => onSprint(false)}
-            onPointerLeave={() => onSprint(false)}
-            className="w-14 h-14 rounded-full bg-[#090b0f]/75 active:bg-white/25 border border-white/30 text-white font-display font-bold text-xs tracking-wider cursor-pointer"
-          >
-            RUN
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              haptic(18);
-              onSkill();
-            }}
-            className="w-14 h-14 rounded-full bg-[#2f80ed]/85 active:bg-[#2f80ed] border border-white/35 text-white font-display font-bold text-xs tracking-wider cursor-pointer"
-          >
-            SKILL
-          </button>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              haptic(14);
-              onPass();
-            }}
-            className="w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-sm tracking-wide cursor-pointer"
-          >
-            {hasBall ? 'PASS' : 'SWAP'}
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              haptic(22);
-              onShootHold(true);
-            }}
-            onPointerUp={() => onShootHold(false)}
-            onPointerCancel={() => onShootHold(false)}
-            onPointerLeave={() => onShootHold(false)}
-            className="w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer"
-          >
-            {hasBall ? 'SHOOT' : 'TACKLE'}
-          </button>
-        </div>
+        {hasBall ? (
+          <>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Sprint"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(10);
+                  onSprint(true);
+                }}
+                onPointerUp={() => onSprint(false)}
+                onPointerCancel={() => onSprint(false)}
+                onPointerLeave={() => onSprint(false)}
+                className="w-14 h-14 rounded-full bg-[#090b0f]/75 active:bg-white/25 border border-white/30 text-white font-display font-bold text-xs tracking-wider cursor-pointer touch-none"
+              >
+                RUN
+              </button>
+              <button
+                type="button"
+                aria-label="Skill move"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(18);
+                  onSkill();
+                }}
+                className="w-14 h-14 rounded-full bg-[#2f80ed]/85 active:bg-[#2f80ed] border border-white/35 text-white font-display font-bold text-xs tracking-wider cursor-pointer touch-none"
+              >
+                SKILL
+              </button>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Pass ball"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(14);
+                  onPass();
+                }}
+                className="w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-sm tracking-wide cursor-pointer touch-none"
+              >
+                PASS
+              </button>
+              <button
+                type="button"
+                aria-label="Hold to shoot"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(22);
+                  onShootHold(true);
+                }}
+                onPointerUp={() => onShootHold(false)}
+                onPointerCancel={() => onShootHold(false)}
+                onPointerLeave={() => onShootHold(false)}
+                className="w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer touch-none"
+              >
+                SHOOT
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Hold to press and jockey"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(10);
+                  onPressHold(true);
+                }}
+                onPointerUp={() => onPressHold(false)}
+                onPointerCancel={() => onPressHold(false)}
+                onPointerLeave={() => onPressHold(false)}
+                className="w-14 h-14 rounded-full bg-[#0f766e]/85 active:bg-[#14b8a6] border border-white/35 text-white font-display font-bold text-[11px] tracking-wider cursor-pointer touch-none"
+              >
+                PRESS
+              </button>
+              <button
+                type="button"
+                aria-label="Slide tackle"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(20);
+                  onSlide();
+                }}
+                className="w-14 h-14 rounded-full bg-[#d9532f]/90 active:bg-[#e86642] border border-white/35 text-white font-display font-bold text-[11px] tracking-wider cursor-pointer touch-none"
+              >
+                SLIDE
+              </button>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Switch defender"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(12);
+                  onSwitch();
+                }}
+                className="w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-xs tracking-wide cursor-pointer touch-none"
+              >
+                SWITCH
+              </button>
+              <button
+                type="button"
+                aria-label="Standing tackle"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(22);
+                  onTackle();
+                }}
+                className="w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-xs tracking-wide shadow-xl cursor-pointer touch-none"
+              >
+                TACKLE
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -916,6 +916,10 @@
     cursor: pointer;
   }
 
+  .touch-none {
+    touch-action: none;
+  }
+
   .resize {
     resize: both;
   }
@@ -1368,6 +1372,10 @@
     background-color: oklab(17.7288% -.00136057 -.0132787 / .94);
   }
 
+  .bg-\[\#0f766e\]\/85 {
+    background-color: oklab(51.0938% -.0855206 -.00957963 / .85);
+  }
+
   .bg-\[\#0f1218\]\/92 {
     background-color: oklab(18.1838% -.00134783 -.0131925 / .92);
   }
@@ -1450,6 +1458,10 @@
 
   .bg-\[\#151923\] {
     background-color: #151923;
+  }
+
+  .bg-\[\#d9532f\]\/90 {
+    background-color: oklab(61.5035% .142647 .10274 / .9);
   }
 
   .bg-\[\#f2b72c\] {
@@ -2378,6 +2390,14 @@
 
   .active\:bg-\[\#2f80ed\]:active {
     background-color: #2f80ed;
+  }
+
+  .active\:bg-\[\#14b8a6\]:active {
+    background-color: #14b8a6;
+  }
+
+  .active\:bg-\[\#e86642\]:active {
+    background-color: #e86642;
   }
 
   .active\:bg-white\/25:active {

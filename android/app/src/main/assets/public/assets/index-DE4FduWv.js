@@ -47625,16 +47625,20 @@ var StreetFootballEngine = class {
 			moveX: 0,
 			moveZ: 0,
 			sprint: false,
+			pressHeld: false,
 			shootHeld: false,
 			passPressed: false,
+			switchPressed: false,
 			skillPressed: false,
-			tacklePressed: false
+			tacklePressed: false,
+			slidePressed: false
 		};
 		this.shotCharge = 0;
 		this.wasShootHeld = false;
 		this.gpMoveX = 0;
 		this.gpMoveZ = 0;
 		this.gpSprint = false;
+		this.gpPressHeld = false;
 		this.gpShootHeld = false;
 		this.gpPrevButtons = [];
 		this.prevTime = 0;
@@ -47937,6 +47941,8 @@ var StreetFootballEngine = class {
 				skillCooldown: 0,
 				tackleTimer: 0,
 				tackleCooldown: 0,
+				slideCooldown: 0,
+				isSlideTackle: false,
 				tackleRecoveryTimer: 0,
 				tackleMadeContact: false,
 				prevX: homeX,
@@ -47955,6 +47961,9 @@ var StreetFootballEngine = class {
 				diveHeight: 0,
 				keeperHoldTimer: 0,
 				lastEvalShotId: -1,
+				receiverState: "normal",
+				receiveAssistTimer: 0,
+				receiveAssistDuration: 0,
 				rig,
 				speedMult: styleBonus
 			});
@@ -48044,8 +48053,10 @@ var StreetFootballEngine = class {
 	}
 	clearEdgeInputs() {
 		this.touchInput.passPressed = false;
+		this.touchInput.switchPressed = false;
 		this.touchInput.skillPressed = false;
 		this.touchInput.tacklePressed = false;
+		this.touchInput.slidePressed = false;
 	}
 	togglePause() {
 		this.paused = !this.paused;
@@ -48065,8 +48076,10 @@ var StreetFootballEngine = class {
 		soundEngine.unlock();
 		if (this.phase !== "playing" || this.paused) return;
 		if (action === "pass") this.touchInput.passPressed = true;
+		if (action === "switch") this.touchInput.switchPressed = true;
 		if (action === "skill") this.touchInput.skillPressed = true;
 		if (action === "tackle") this.touchInput.tacklePressed = true;
+		if (action === "slide") this.touchInput.slidePressed = true;
 	}
 	resetKickoff(kickoffTeam) {
 		this.bx = 0;
@@ -48088,7 +48101,7 @@ var StreetFootballEngine = class {
 		this.lastKickerIgnore = 0;
 		this.interceptIgnorePlayer = null;
 		this.interceptIgnoreTimer = 0;
-		this.activePass = null;
+		this.clearPassState();
 		this.pendingHomeShot = null;
 		this.autoSwitchHoldTimer = 0;
 		this.shotCharge = 0;
@@ -48108,6 +48121,9 @@ var StreetFootballEngine = class {
 			p.vz = 0;
 			p.stunTimer = 0;
 			p.tackleTimer = 0;
+			p.tackleCooldown = 0;
+			p.slideCooldown = 0;
+			p.isSlideTackle = false;
 			p.tackleRecoveryTimer = 0;
 			p.tackleMadeContact = false;
 			p.prevX = p.x;
@@ -48124,6 +48140,9 @@ var StreetFootballEngine = class {
 			p.diveHeight = 0;
 			p.keeperHoldTimer = 0;
 			p.lastEvalShotId = -1;
+			p.receiverState = "normal";
+			p.receiveAssistTimer = 0;
+			p.receiveAssistDuration = 0;
 			p.facing = p.team === "home" ? Math.PI / 2 : -Math.PI / 2;
 			p.rig.root.position.set(p.x, 0, p.z);
 		});
@@ -48149,6 +48168,10 @@ var StreetFootballEngine = class {
 			if (this.phase === "playing" && !this.paused) {
 				if (code === "KeyJ" || code === "KeyZ" || code === "KeyE") this.touchInput.passPressed = true;
 				if (code === "KeyL" || code === "KeyC" || code === "KeyQ") this.touchInput.skillPressed = true;
+				if (code === "KeyX") {
+					const hero = this.players[this.controlledIdx];
+					if (!hero || this.owner !== hero) this.touchInput.slidePressed = true;
+				}
 			}
 			if (code === "KeyP" || code === "Escape") {
 				if (this.phase === "playing" || this.phase === "kickoff") this.togglePause();
@@ -48320,7 +48343,7 @@ var StreetFootballEngine = class {
 		}
 		if (this.activePass) {
 			this.activePass.timeRemaining -= dt;
-			if (this.activePass.timeRemaining <= 0) this.activePass = null;
+			if (this.activePass.timeRemaining <= 0) this.clearPassState();
 		}
 		if (this.pendingHomeShot) {
 			this.pendingHomeShot.timeRemaining -= dt;
@@ -48374,6 +48397,7 @@ var StreetFootballEngine = class {
 		this.gpMoveX = 0;
 		this.gpMoveZ = 0;
 		this.gpSprint = false;
+		this.gpPressHeld = false;
 		this.gpShootHeld = false;
 		let pad = null;
 		try {
@@ -48429,11 +48453,24 @@ var StreetFootballEngine = class {
 			if (b13 && (b13.pressed || b13.value > .35)) dz += 1;
 			this.gpMoveX = dx !== 0 || dz !== 0 ? dx : ax;
 			this.gpMoveZ = dx !== 0 || dz !== 0 ? dz : az;
+			const b6 = buttons[6];
 			const b7 = buttons[7];
+			this.gpPressHeld = Boolean(b6 && (b6.pressed || b6.value > .25));
 			this.gpSprint = Boolean(b7 && (b7.pressed || b7.value > .25));
+			const hero = this.players[this.controlledIdx];
+			const hasHomeBall = Boolean(hero && this.owner === hero);
 			const b1 = buttons[1];
 			const b2 = buttons[2];
-			this.gpShootHeld = Boolean(b1 && (b1.pressed || b1.value > .35)) || Boolean(b2 && (b2.pressed || b2.value > .35));
+			const bDown = Boolean(b1 && (b1.pressed || b1.value > .35));
+			const xDown = Boolean(b2 && (b2.pressed || b2.value > .35));
+			const bJust = bDown && !this.gpPrevButtons[1];
+			const xJust = xDown && !this.gpPrevButtons[2];
+			if (hasHomeBall) this.gpShootHeld = bDown || xDown;
+			else {
+				this.gpShootHeld = false;
+				if (bJust) this.touchInput.tacklePressed = true;
+				if (xJust) this.touchInput.slidePressed = true;
+			}
 			const b0 = buttons[0];
 			if (Boolean(b0 && (b0.pressed || b0.value > .35)) && !this.gpPrevButtons[0]) this.touchInput.passPressed = true;
 			const b3 = buttons[3];
@@ -48463,41 +48500,132 @@ var StreetFootballEngine = class {
 			mz /= mag;
 		}
 		const sprint = this.touchInput.sprint || this.gpSprint || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-		const shootHeld = this.touchInput.shootHeld || this.gpShootHeld || this.keys.has("Space") || this.keys.has("KeyK") || this.keys.has("KeyX");
+		const pressHeld = this.touchInput.pressHeld || this.gpPressHeld || this.keys.has("KeyF");
+		const hero = this.players[this.controlledIdx];
+		const hasHomeBall = Boolean(hero && this.owner === hero);
+		const shootHeld = this.touchInput.shootHeld || this.gpShootHeld || this.keys.has("Space") || this.keys.has("KeyK") || hasHomeBall && this.keys.has("KeyX");
 		return {
 			mx,
 			mz,
 			sprint,
+			pressHeld,
 			shootHeld
 		};
 	}
 	updateUserInput(dt) {
 		const hero = this.players[this.controlledIdx];
 		if (!hero || hero.team !== "home") return;
-		const { mx, mz, sprint, shootHeld } = this.getMoveVector();
+		const { mx, mz, sprint, pressHeld, shootHeld } = this.getMoveVector();
 		const hasBall = this.owner === hero;
+		if (hasBall && hero.receiverState !== "controlled" && hero.receiverState !== "normal") {
+			hero.receiverState = "controlled";
+			hero.receiveAssistTimer = 0;
+			hero.receiveAssistDuration = 0;
+		}
 		if (hero.stunTimer <= 0 && hero.tackleTimer <= 0) {
+			const pass = this.activePass;
+			const isActivePassReceiver = Boolean(!hasBall && pass && !pass.deflected && !pass.abandoned && pass.receiver === hero);
+			let effMx = mx;
+			let effMz = mz;
+			let receptionSpeedCap = 1;
+			let isJockeying = false;
+			let faceBall = false;
+			if (isActivePassReceiver && pass) {
+				if (hero.receiveAssistTimer > 0) hero.receiveAssistTimer = Math.max(0, hero.receiveAssistTimer - dt);
+				const ballDist = Math.hypot(this.bx - hero.x, this.bz - hero.z);
+				const inMag = Math.hypot(mx, mz);
+				let deliberateOverride = false;
+				if (inMag > .75) {
+					if (pass.hasPassInput) {
+						if ((mx * pass.passInputX + mz * pass.passInputZ) / inMag < .55) deliberateOverride = true;
+					} else {
+						const toBallX = (this.bx - hero.x) / (ballDist || 1);
+						const toBallZ = (this.bz - hero.z) / (ballDist || 1);
+						if ((mx * toBallX + mz * toBallZ) / inMag < -.25) deliberateOverride = true;
+					}
+				}
+				if (deliberateOverride) {
+					pass.abandoned = true;
+					hero.receiverState = "normal";
+					hero.receiveAssistTimer = 0;
+					hero.receiveAssistDuration = 0;
+				} else {
+					hero.receiverState = ballDist < 3.6 ? "receiving" : "anticipating";
+					const intercept = this.computePassInterceptPoint(hero);
+					const ix = intercept.x - hero.x;
+					const iz = intercept.z - hero.z;
+					const iDist = Math.hypot(ix, iz);
+					const ax = iDist > .22 ? ix / iDist : 0;
+					const az = iDist > .22 ? iz / iDist : 0;
+					const handoverRatio = hero.receiveAssistDuration > .001 ? hero.receiveAssistTimer / hero.receiveAssistDuration : 0;
+					const flightWeight = ballDist < 3.6 ? MathUtils.lerp(.92, .72, MathUtils.clamp((ballDist - .8) / 2.8, 0, 1)) : .74;
+					const assistWeight = Math.max(handoverRatio * .9, flightWeight);
+					effMx = MathUtils.lerp(mx, ax, assistWeight);
+					effMz = MathUtils.lerp(mz, az, assistWeight);
+					if (iDist <= .38 && !pass.isThroughBall) receptionSpeedCap = .25;
+					else if (intercept.proj > .4 && !pass.isThroughBall) receptionSpeedCap = ballDist < 4.5 ? .68 : .78;
+					else if (pass.isThroughBall && iDist <= .5 && ballDist > 2.2) receptionSpeedCap = .65;
+					if (ballDist < 5) faceBall = true;
+				}
+			} else if (!hasBall && hero.receiverState !== "normal") {
+				hero.receiverState = "normal";
+				hero.receiveAssistTimer = 0;
+				hero.receiveAssistDuration = 0;
+			}
+			if (!hasBall && !isActivePassReceiver && pressHeld) {
+				isJockeying = true;
+				faceBall = true;
+				const focusX = this.owner && this.owner.team === "away" ? this.owner.x : this.bx;
+				const focusZ = this.owner && this.owner.team === "away" ? this.owner.z : this.bz;
+				const goalDirX = -this.halfW - focusX;
+				const goalDirZ = -focusZ;
+				const goalDist = Math.hypot(goalDirX, goalDirZ) || 1;
+				const jockeyDist = 1.45;
+				const spotX = MathUtils.clamp(focusX + goalDirX / goalDist * jockeyDist, -this.halfW + .7, this.halfW - .7);
+				const spotZ = MathUtils.clamp(focusZ + goalDirZ / goalDist * jockeyDist, -this.halfH + .7, this.halfH - .7);
+				const toSpotX = spotX - hero.x;
+				const toSpotZ = spotZ - hero.z;
+				const spotDist = Math.hypot(toSpotX, toSpotZ);
+				const autoX = spotDist > .16 ? toSpotX / spotDist : 0;
+				const autoZ = spotDist > .16 ? toSpotZ / spotDist : 0;
+				const inMag = Math.hypot(mx, mz);
+				if (spotDist <= .42 && inMag <= .15) {
+					effMx = 0;
+					effMz = 0;
+				} else {
+					const steerWeight = inMag > .15 ? .55 : 0;
+					effMx = MathUtils.lerp(autoX, mx, steerWeight);
+					effMz = MathUtils.lerp(autoZ, mz, steerWeight);
+					receptionSpeedCap = Math.min(receptionSpeedCap, MathUtils.clamp(spotDist / .85, .35, 1));
+					if (inMag > .15) receptionSpeedCap = Math.max(receptionSpeedCap, .85);
+				}
+			}
 			const baseSpeed = 7.75 * hero.speedMult;
-			const isSprinting = sprint && hero.stamina > 6 && (Math.abs(mx) > .1 || Math.abs(mz) > .1);
+			const effMag = Math.hypot(effMx, effMz);
+			const isSprinting = sprint && !isJockeying && hero.stamina > 6 && receptionSpeedCap >= .9 && (Math.abs(effMx) > .1 || Math.abs(effMz) > .1);
 			const recoveryMult = hero.tackleRecoveryTimer > 0 ? .78 : 1;
-			const speed = (isSprinting ? baseSpeed * 1.4 : baseSpeed) * recoveryMult;
+			const jockeyMult = isJockeying ? .72 : 1;
+			const speed = (isSprinting ? baseSpeed * 1.4 : baseSpeed) * recoveryMult * jockeyMult * receptionSpeedCap;
 			const dribbleSlow = hasBall ? .92 : 1;
-			if (Math.abs(mx) > .05 || Math.abs(mz) > .05) {
-				const tx = mx * speed * dribbleSlow;
-				const tz = mz * speed * dribbleSlow;
+			if (effMag > .05) {
+				const nx = effMag > 1 ? effMx / effMag : effMx;
+				const nz = effMag > 1 ? effMz / effMag : effMz;
+				const tx = nx * speed * dribbleSlow;
+				const tz = nz * speed * dribbleSlow;
 				const dotDir = hero.vx * tx + hero.vz * tz;
 				const accelBase = dotDir < 0 ? 21 : 17;
 				const accelLambda = hero.tackleRecoveryTimer > 0 ? accelBase * .58 : accelBase;
 				if (hasBall && dotDir < 0 && Math.hypot(hero.vx, hero.vz) > 1.8) hero.cutBackTimer = .12;
 				hero.vx = MathUtils.damp(hero.vx, tx, accelLambda, dt);
 				hero.vz = MathUtils.damp(hero.vz, tz, accelLambda, dt);
-				const targetFacing = Math.atan2(mx, mz);
+				const targetFacing = faceBall ? Math.atan2(this.bx - hero.x, this.bz - hero.z) : Math.atan2(nx, nz);
 				hero.facing = this.dampAngle(hero.facing, targetFacing, 18, dt);
 				if (isSprinting) hero.stamina = Math.max(0, hero.stamina - 24 * dt);
 				else hero.stamina = Math.min(100, hero.stamina + 18 * dt);
 			} else {
 				hero.vx = MathUtils.damp(hero.vx, 0, 15, dt);
 				hero.vz = MathUtils.damp(hero.vz, 0, 15, dt);
+				if (faceBall) hero.facing = this.dampAngle(hero.facing, Math.atan2(this.bx - hero.x, this.bz - hero.z), 18, dt);
 				hero.stamina = Math.min(100, hero.stamina + 26 * dt);
 			}
 		}
@@ -48517,7 +48645,8 @@ var StreetFootballEngine = class {
 				if (this.trickStreak === 2 || this.trickStreak === 4) this.fireCommentary("skill", hero.name, `Pulled off ${this.trickStreak} electric street skills`);
 			}
 		}
-		if (this.touchInput.passPressed) {
+		if (this.touchInput.switchPressed) this.switchToClosestHomePlayer();
+		else if (this.touchInput.passPressed) {
 			if (hasBall) this.performPass(hero, mx, mz);
 			else this.switchToClosestHomePlayer();
 		}
@@ -48531,7 +48660,8 @@ var StreetFootballEngine = class {
 			}
 		} else {
 			this.shotCharge = 0;
-			if (shootHeld && !this.wasShootHeld || this.touchInput.tacklePressed) this.performTackle(hero, mx, mz);
+			if (this.touchInput.slidePressed) this.performSlideTackle(hero, mx, mz);
+			else if (shootHeld && !this.wasShootHeld || this.touchInput.tacklePressed) this.performTackle(hero, mx, mz);
 		}
 		this.wasShootHeld = shootHeld;
 	}
@@ -48590,6 +48720,45 @@ var StreetFootballEngine = class {
 		}
 		return target || fallback || passer;
 	}
+	clearPassState() {
+		if (this.activePass) {
+			const rec = this.activePass.receiver;
+			if (rec.receiverState === "anticipating" || rec.receiverState === "receiving") rec.receiverState = "normal";
+			rec.receiveAssistTimer = 0;
+			rec.receiveAssistDuration = 0;
+		}
+		this.activePass = null;
+	}
+	/** Predicts where the intended receiver should step/run to meet an arriving pass in stride. */
+	computePassInterceptPoint(receiver) {
+		const bSpd = Math.hypot(this.bvx, this.bvz);
+		if (bSpd < 1.5) return {
+			x: this.bx,
+			z: this.bz,
+			proj: 0
+		};
+		const ux = this.bvx / bSpd;
+		const uz = this.bvz / bSpd;
+		const rx = receiver.x - this.bx;
+		const rz = receiver.z - this.bz;
+		const proj = rx * ux + rz * uz;
+		if (proj <= .1) return {
+			x: this.bx,
+			z: this.bz,
+			proj
+		};
+		const pass = this.activePass;
+		let targetAlong;
+		if (pass && pass.isThroughBall && !pass.deflected) {
+			const aimProj = (pass.aimX - this.bx) * ux + (pass.aimZ - this.bz) * uz;
+			targetAlong = MathUtils.clamp(Math.min(proj + .45, Math.max(.5, aimProj)), 0, Math.max(.5, aimProj));
+		} else targetAlong = Math.max(0, proj - Math.min(proj * .28, .85));
+		return {
+			x: MathUtils.clamp(this.bx + ux * targetAlong, -this.halfW + .75, this.halfW - .75),
+			z: MathUtils.clamp(this.bz + uz * targetAlong, -this.halfH + .75, this.halfH - .75),
+			proj
+		};
+	}
 	performPass(passer, mx, mz) {
 		const target = this.findPassTarget(passer, mx, mz);
 		const maxPassSpeed = this.teamSize === 5 ? 21.5 : 20;
@@ -48597,7 +48766,10 @@ var StreetFootballEngine = class {
 		const rawDz = target.z - this.bz;
 		const rawDist = Math.hypot(rawDx, rawDz) || 1;
 		const estimatedFlight = rawDist / MathUtils.clamp(rawDist * 1.55 + 3.2, 8.8, maxPassSpeed);
-		const leadTime = Math.min(.55, estimatedFlight * .65);
+		const recSpeed = Math.hypot(target.vx, target.vz);
+		const rawDirDot = recSpeed > 1.2 ? (target.vx * (rawDx / rawDist) + target.vz * (rawDz / rawDist)) / recSpeed : 0;
+		const isThroughBall = recSpeed > 2.8 && rawDirDot > -.25;
+		const leadTime = isThroughBall ? Math.min(.62, estimatedFlight * .78) : Math.min(.55, estimatedFlight * .65);
 		const aimX = MathUtils.clamp(target.x + target.vx * leadTime, -this.halfW + .85, this.halfW - .85);
 		const aimZ = MathUtils.clamp(target.z + target.vz * leadTime, -this.halfH + .85, this.halfH - .85);
 		const dx = aimX - this.bx;
@@ -48605,6 +48777,7 @@ var StreetFootballEngine = class {
 		const dist = Math.hypot(dx, dz) || 1;
 		const speed = MathUtils.clamp(dist * 1.55 + 3.2, 8.8, maxPassSpeed);
 		const bvy = dist < 10 ? .22 + dist * .025 : Math.min(1.35, .47 + (dist - 10) * .065);
+		this.clearPassState();
 		this.owner = null;
 		this.pendingHomeShot = null;
 		this.activeShotId = 0;
@@ -48615,13 +48788,29 @@ var StreetFootballEngine = class {
 		this.lastKickerIgnore = .22;
 		this.interceptIgnorePlayer = null;
 		this.interceptIgnoreTimer = 0;
+		const inMag = Math.hypot(mx, mz);
+		const hasPassInput = inMag > .1;
+		const passInputX = hasPassInput ? mx / inMag : 0;
+		const passInputZ = hasPassInput ? mz / inMag : 0;
+		const assistDuration = MathUtils.clamp(estimatedFlight * .55, .15, .35);
 		this.activePass = {
 			passer,
 			receiver: target,
 			team: passer.team,
 			timeRemaining: Math.min(1.6, dist / speed + .65),
-			deflected: false
+			deflected: false,
+			aimX,
+			aimZ,
+			isThroughBall,
+			estimatedFlight,
+			passInputX,
+			passInputZ,
+			hasPassInput,
+			abandoned: false
 		};
+		target.receiverState = "anticipating";
+		target.receiveAssistTimer = assistDuration;
+		target.receiveAssistDuration = assistDuration;
 		this.bvx = dx / dist * speed;
 		this.bvz = dz / dist * speed;
 		this.bvy = bvy;
@@ -48735,7 +48924,7 @@ var StreetFootballEngine = class {
 		const stickBias = Math.abs(mz) > aimDeadzone ? MathUtils.clamp(-mz * .2, -.2, .2) : 0;
 		const spinY = (cornerSign * spinMag + stickBias) * (shooter.team === "home" ? 1 : -1);
 		this.owner = null;
-		this.activePass = null;
+		this.clearPassState();
 		this.activeShotId = this.nextShotId++;
 		this.lastKicker = null;
 		this.lastKickerIgnore = 0;
@@ -48758,7 +48947,7 @@ var StreetFootballEngine = class {
 		if (c > .65) this.shakeIntensity = Math.max(this.shakeIntensity, .28);
 	}
 	performTackle(player, mx, mz) {
-		if (player.tackleCooldown > 0 || player.tackleRecoveryTimer > 0 || player.stunTimer > 0) return;
+		if (player.tackleTimer > 0 || player.tackleCooldown > 0 || player.tackleRecoveryTimer > 0 || player.stunTimer > 0) return;
 		let dx = mx;
 		let dz = mz;
 		if (Math.hypot(dx, dz) < .1) {
@@ -48771,10 +48960,31 @@ var StreetFootballEngine = class {
 		player.facing = Math.atan2(dx, dz);
 		player.tackleTimer = .32;
 		player.tackleCooldown = 1.15;
+		player.isSlideTackle = false;
 		player.tackleMadeContact = false;
 		player.stamina = Math.max(0, player.stamina - 14);
 		soundEngine.tackle();
 		this.spawnParticles(player.x, .15, player.z, 8, _turfColor, 3.6, .42);
+	}
+	performSlideTackle(player, mx, mz) {
+		if (player.tackleTimer > 0 || player.slideCooldown > 0 || player.tackleRecoveryTimer > 0 || player.stunTimer > 0) return;
+		let dx = mx;
+		let dz = mz;
+		if (Math.hypot(dx, dz) < .1) {
+			dx = this.bx - player.x;
+			dz = this.bz - player.z;
+		}
+		const len = Math.hypot(dx, dz) || 1;
+		player.vx = dx / len * 12.4;
+		player.vz = dz / len * 12.4;
+		player.facing = Math.atan2(dx, dz);
+		player.tackleTimer = .44;
+		player.slideCooldown = 1.5;
+		player.isSlideTackle = true;
+		player.tackleMadeContact = false;
+		player.stamina = Math.max(0, player.stamina - 20);
+		soundEngine.tackle();
+		this.spawnParticles(player.x, .12, player.z, 12, _turfColor, 4.4, .48);
 	}
 	/** Stabilises automatic switching with a 0.22s hold window and 2.2m distance advantage threshold. */
 	requestAutoSwitch(target, bypassHysteresis = false) {
@@ -48796,16 +49006,30 @@ var StreetFootballEngine = class {
 	}
 	switchToClosestHomePlayer() {
 		let bestIdx = this.controlledIdx;
-		let bestDist = 1e400;
+		let bestScore = 1e400;
+		const isDefending = !this.owner || this.owner.team === "away";
 		this.players.forEach((p, i) => {
 			if (p.team === "home" && p.role !== "keeper" && i !== this.controlledIdx) {
-				const d = Math.hypot(p.x - this.bx, p.z - this.bz);
-				if (d < bestDist) {
-					bestDist = d;
+				let score = Math.hypot(p.x - this.bx, p.z - this.bz);
+				if (isDefending) {
+					if (p.x < this.bx - .3) score -= 1.35;
+					if (p.role === "defender") score -= .25;
+					if (p.stunTimer > 0) score += 4;
+					if (p.tackleRecoveryTimer > 0) score += 1.8;
+					if (p.tackleTimer > 0) score += 1.2;
+				}
+				if (score < bestScore) {
+					bestScore = score;
 					bestIdx = i;
 				}
 			}
 		});
+		const prev = this.players[this.controlledIdx];
+		if (prev && (prev.receiverState === "anticipating" || prev.receiverState === "receiving")) {
+			prev.receiverState = "normal";
+			prev.receiveAssistTimer = 0;
+			prev.receiveAssistDuration = 0;
+		}
 		this.controlledIdx = bestIdx;
 		this.autoSwitchHoldTimer = .22;
 	}
@@ -48877,6 +49101,12 @@ var StreetFootballEngine = class {
 					this.performPass(p, attackDir, p.laneBias * .4);
 					return;
 				}
+			} else if (!this.owner && this.activePass && !this.activePass.deflected && !this.activePass.abandoned && this.activePass.receiver === p) {
+				const intercept = this.computePassInterceptPoint(p);
+				targetX = intercept.x;
+				targetZ = intercept.z;
+				p.receiverState = Math.hypot(this.bx - p.x, this.bz - p.z) < 3.6 ? "receiving" : "anticipating";
+				if (Math.hypot(targetX - p.x, targetZ - p.z) < .45) p.facing = this.dampAngle(p.facing, Math.atan2(this.bx - p.x, this.bz - p.z), 16, dt);
 			} else if (this.owner?.team === p.team) {
 				if (p.role === "striker") {
 					targetX = MathUtils.clamp(this.bx + attackDir * 5.2, -this.halfW + 4, this.halfW - 2.6);
@@ -48977,8 +49207,12 @@ var StreetFootballEngine = class {
 			p.skillCooldown = Math.max(0, p.skillCooldown - dt);
 			const wasTackling = p.tackleTimer > 0;
 			p.tackleTimer = Math.max(0, p.tackleTimer - dt);
-			if (wasTackling && p.tackleTimer === 0 && !p.tackleMadeContact) p.tackleRecoveryTimer = .18;
+			if (wasTackling && p.tackleTimer === 0) {
+				if (!p.tackleMadeContact) p.tackleRecoveryTimer = p.isSlideTackle ? .38 : .18;
+				p.isSlideTackle = false;
+			}
 			p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+			p.slideCooldown = Math.max(0, p.slideCooldown - dt);
 			p.tackleRecoveryTimer = Math.max(0, p.tackleRecoveryTimer - dt);
 			p.stunTimer = Math.max(0, p.stunTimer - dt);
 			p.kickAnim = Math.max(0, p.kickAnim - dt);
@@ -48987,8 +49221,9 @@ var StreetFootballEngine = class {
 			p.diveTimer = Math.max(0, p.diveTimer - dt);
 			p.keeperHoldTimer = Math.max(0, p.keeperHoldTimer - dt);
 			if (p.tackleTimer > 0) {
-				p.vx = MathUtils.damp(p.vx, 0, 5.5, dt);
-				p.vz = MathUtils.damp(p.vz, 0, 5.5, dt);
+				const dampLambda = p.isSlideTackle ? 2.8 : 5.5;
+				p.vx = MathUtils.damp(p.vx, 0, dampLambda, dt);
+				p.vz = MathUtils.damp(p.vz, 0, dampLambda, dt);
 			}
 			p.x += p.vx * dt;
 			p.z += p.vz * dt;
@@ -49089,14 +49324,18 @@ var StreetFootballEngine = class {
 				const toTx = (tackler.x - victim.x) / (bodyDist || 1);
 				const toTz = (tackler.z - victim.z) / (bodyDist || 1);
 				const frontAlign = toTx * Math.sin(victim.facing) + toTz * Math.cos(victim.facing);
-				if (victim.skillTimer > .1 && !(ballDist <= .62 && frontAlign > .35)) continue;
+				const isSlide = tackler.isSlideTackle;
+				const skillBreakReach = isSlide ? .68 : .62;
+				if (victim.skillTimer > .1 && !(ballDist <= skillBreakReach && frontAlign > .35)) continue;
 				const fromBehind = frontAlign < -.2;
-				const maxBallReach = fromBehind ? .84 : 1.18;
-				const maxBodyDist = fromBehind ? .96 : 1.05;
-				const bodyOk = bodyDist <= (Math.hypot(victim.vx, victim.vz) > 8.8 && !fromBehind ? 1.24 : maxBodyDist);
+				const maxBallReach = isSlide ? fromBehind ? 1.05 : 1.52 : fromBehind ? .84 : 1.18;
+				const maxBodyDist = isSlide ? fromBehind ? 1.18 : 1.42 : fromBehind ? .96 : 1.05;
+				const bodyOk = bodyDist <= (Math.hypot(victim.vx, victim.vz) > 8.8 && !fromBehind ? isSlide ? 1.62 : 1.24 : maxBodyDist);
 				if (ballDist <= maxBallReach && bodyOk) {
 					tackler.tackleMadeContact = true;
-					if (ballDist <= .72 && !fromBehind && victim.skillTimer <= .1) {
+					const isClean = !isSlide && ballDist <= .72 && !fromBehind && victim.skillTimer <= .1;
+					const isCleanSlide = isSlide && ballDist <= .85 && !fromBehind && victim.skillTimer <= .1;
+					if (isClean) {
 						victim.stunTimer = .5;
 						victim.firstTouchTimer = 0;
 						victim.touchOffX = 0;
@@ -49105,7 +49344,7 @@ var StreetFootballEngine = class {
 						tackler.touchOffX = 0;
 						tackler.touchOffZ = 0;
 						this.owner = tackler;
-						this.activePass = null;
+						this.clearPassState();
 						this.pendingHomeShot = null;
 						this.activeShotId = 0;
 						this.assistCandidate = null;
@@ -49127,26 +49366,36 @@ var StreetFootballEngine = class {
 						const pDirX = lx * .7 + ax * .3;
 						const pDirZ = lz * .7 + az * .3;
 						const pLen = Math.hypot(pDirX, pDirZ) || 1;
+						const knockSpeed = isCleanSlide ? 4.6 : isSlide ? 7.6 : 6.5;
 						this.owner = null;
-						this.activePass = null;
+						this.clearPassState();
 						this.pendingHomeShot = null;
 						this.activeShotId = 0;
 						this.assistCandidate = null;
-						this.bvx = pDirX / pLen * 6.5;
-						this.bvz = pDirZ / pLen * 6.5;
-						this.bvy = 1.15;
+						this.bvx = pDirX / pLen * knockSpeed;
+						this.bvz = pDirZ / pLen * knockSpeed;
+						this.bvy = isCleanSlide ? .95 : 1.15;
 						this.bSpinY *= .2;
-						victim.stunTimer = .26;
+						victim.stunTimer = isCleanSlide ? .48 : isSlide ? .28 : .26;
 						this.lastTouchPlayer = tackler;
 						this.lastKicker = victim;
-						this.lastKickerIgnore = .18;
+						this.lastKickerIgnore = isCleanSlide ? .3 : .18;
 						this.interceptIgnorePlayer = tackler;
-						this.interceptIgnoreTimer = .16;
+						this.interceptIgnoreTimer = isCleanSlide ? .12 : .16;
 						this.kickLockout = .08;
-						soundEngine.pass();
-						this.spawnParticles(this.bx, .22, this.bz, 9, _whiteColor, 4, .34);
-						if (tackler.team === "home") this.requestAutoSwitch(tackler, true);
-						else this.trickStreak = 0;
+						if (isCleanSlide) {
+							this.hitstopTimer = .04;
+							this.shakeIntensity = Math.max(this.shakeIntensity, .26);
+							this.spawnParticles(this.bx, .25, this.bz, 16, _goldColor, 5.4, .48);
+							soundEngine.tackle();
+						} else {
+							soundEngine.pass();
+							this.spawnParticles(this.bx, .22, this.bz, isSlide ? 12 : 9, _whiteColor, 4.2, .36);
+						}
+						if (tackler.team === "home") {
+							if (isCleanSlide) this.playerTackles++;
+							this.requestAutoSwitch(tackler, true);
+						} else this.trickStreak = 0;
 					}
 					break;
 				}
@@ -49155,16 +49404,17 @@ var StreetFootballEngine = class {
 				if (this.kickLockout > .14) continue;
 				if (tackler === this.lastKicker && this.lastKickerIgnore > 0) continue;
 				if (tackler === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) continue;
-				if (ballDist <= 1.05) {
+				const isSlide = tackler.isSlideTackle;
+				if (ballDist <= (isSlide ? 1.38 : 1.05)) {
 					tackler.tackleMadeContact = true;
 					const prevPassTeam = this.activePass?.team || null;
 					const bSpeed = Math.hypot(this.bvx, this.bvz);
-					if (ballDist <= .68 && bSpeed < 11.5) {
+					if (!isSlide && ballDist <= .68 && bSpeed < 11.5) {
 						tackler.firstTouchTimer = 0;
 						tackler.touchOffX = 0;
 						tackler.touchOffZ = 0;
 						this.owner = tackler;
-						this.activePass = null;
+						this.clearPassState();
 						this.pendingHomeShot = null;
 						this.activeShotId = 0;
 						if (this.assistCandidate && this.assistCandidate.team !== tackler.team) this.assistCandidate = null;
@@ -49177,12 +49427,12 @@ var StreetFootballEngine = class {
 						} else if (prevPassTeam === "home") this.requestAutoSwitch(this.findClosestOutfieldToBall("home"), false);
 					} else {
 						const lungeLen = Math.hypot(tackler.vx, tackler.vz) || 1;
-						const knockSpeed = bSpeed > 12 ? MathUtils.clamp(bSpeed * .55, 6.5, 11.5) : 6.5;
+						const knockSpeed = isSlide ? bSpeed > 12 ? MathUtils.clamp(bSpeed * .6, 7, 12.2) : 7.2 : bSpeed > 12 ? MathUtils.clamp(bSpeed * .55, 6.5, 11.5) : 6.5;
 						this.bvx = tackler.vx / lungeLen * knockSpeed;
 						this.bvz = tackler.vz / lungeLen * knockSpeed;
-						this.bvy = Math.max(this.bvy, 1.05);
+						this.bvy = Math.max(this.bvy, isSlide ? 1.12 : 1.05);
 						this.bSpinY *= .25;
-						this.activePass = null;
+						this.clearPassState();
 						this.activeShotId = 0;
 						if (this.assistCandidate && this.assistCandidate.team !== tackler.team) this.assistCandidate = null;
 						if (this.pendingHomeShot && !this.pendingHomeShot.counted && this.bvx > 1.5) this.pendingHomeShot.predictedOnTarget = this.predictShotOnTarget(this.bx, this.by, this.bz, this.bvx, this.bvy, this.bvz, this.bSpinY, this.halfW);
@@ -49272,7 +49522,7 @@ var StreetFootballEngine = class {
 				if (ballSpeed <= 16.5) {
 					if (this.applyFirstTouch(interceptor)) {
 						this.owner = interceptor;
-						this.activePass = null;
+						this.clearPassState();
 						this.assistCandidate = null;
 						soundEngine.pass();
 						this.spawnParticles(this.bx, Math.max(.2, this.by), this.bz, 6, _goldColor, 3, .28);
@@ -49282,6 +49532,9 @@ var StreetFootballEngine = class {
 					return;
 				} else {
 					pass.deflected = true;
+					if (pass.receiver.receiverState === "anticipating" || pass.receiver.receiverState === "receiving") pass.receiver.receiverState = "normal";
+					pass.receiver.receiveAssistTimer = 0;
+					pass.receiver.receiveAssistDuration = 0;
 					this.assistCandidate = null;
 					const outX = this.bx - pass.passer.x;
 					const outZ = this.bz - pass.passer.z;
@@ -49299,14 +49552,17 @@ var StreetFootballEngine = class {
 			}
 		}
 		let closest = null;
-		let bestD = .92;
+		let bestD = .98;
+		const activePassRef = this.activePass && !this.activePass.deflected ? this.activePass : null;
 		this.players.forEach((p) => {
 			if (p.stunTimer > 0) return;
 			if (p === this.lastKicker && this.lastKickerIgnore > 0) return;
 			if (p === this.interceptIgnorePlayer && this.interceptIgnoreTimer > 0) return;
 			if (this.by > 1.35 && p.role !== "keeper") return;
-			const d = Math.hypot(p.x - this.bx, p.z - this.bz);
-			if (d < bestD) {
+			const isIntended = Boolean(activePassRef && activePassRef.receiver === p);
+			const maxPickup = isIntended ? .98 : .92;
+			const d = isIntended ? this.pointToSegmentDist(p.x, p.z, this.prevBx, this.prevBz, this.bx, this.bz).dist : Math.hypot(p.x - this.bx, p.z - this.bz);
+			if (d < maxPickup && d < bestD) {
 				bestD = d;
 				closest = p;
 			}
@@ -49317,7 +49573,8 @@ var StreetFootballEngine = class {
 			if (this.applyFirstTouch(picked)) {
 				this.owner = picked;
 				this.lastTouchPlayer = picked;
-				this.activePass = null;
+				this.clearPassState();
+				picked.receiverState = "controlled";
 				this.pendingHomeShot = null;
 				this.activeShotId = 0;
 				if (this.assistCandidate && this.assistCandidate.team !== picked.team) this.assistCandidate = null;
@@ -49400,7 +49657,7 @@ var StreetFootballEngine = class {
 				this.bx = hitX;
 				this.by = MathUtils.clamp(hitY, this.ballRadius, this.goalHeight);
 				this.bz = hitZ;
-				this.activePass = null;
+				this.clearPassState();
 				this.lastTouchPlayer = gk;
 				if (ballSpeed < 16 && latRatio < .58 && hitY < this.goalHeight * .78) {
 					this.owner = gk;
@@ -49692,9 +49949,21 @@ var StreetFootballEngine = class {
 				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, p.diveDir * .35 * arc, 20, dt);
 				p.rig.leftLegPivot.rotation.x = MathUtils.damp(p.rig.leftLegPivot.rotation.x, .25 * arc, 16, dt);
 				p.rig.rightLegPivot.rotation.x = MathUtils.damp(p.rig.rightLegPivot.rotation.x, -.25 * arc, 16, dt);
+			} else if (p.tackleTimer > 0 && p.isSlideTackle) {
+				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, .28, 18, dt);
+				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, 0, 14, dt);
+				p.rig.body.position.y = MathUtils.damp(p.rig.body.position.y, -.34, 20, dt);
+				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, -1.28, 18, dt);
+				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, -.65, 16, dt);
+				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, .65, 16, dt);
+				p.rig.leftArmPivot.rotation.x = MathUtils.damp(p.rig.leftArmPivot.rotation.x, -.35, 16, dt);
+				p.rig.rightArmPivot.rotation.x = MathUtils.damp(p.rig.rightArmPivot.rotation.x, .45, 16, dt);
+				p.rig.leftLegPivot.rotation.x = 1.48;
+				p.rig.rightLegPivot.rotation.x = -.65;
 			} else if (p.tackleTimer > 0) {
 				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, 0, 14, dt);
 				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, 0, 14, dt);
+				p.rig.body.position.y = MathUtils.damp(p.rig.body.position.y, 0, 14, dt);
 				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 14, dt);
 				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 14, dt);
 				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, -.78, 16, dt);
@@ -49703,6 +49972,7 @@ var StreetFootballEngine = class {
 			} else {
 				p.rig.body.rotation.z = MathUtils.damp(p.rig.body.rotation.z, 0, 12, dt);
 				p.rig.body.position.x = MathUtils.damp(p.rig.body.position.x, 0, 12, dt);
+				p.rig.body.position.y = MathUtils.damp(p.rig.body.position.y, 0, 14, dt);
 				p.rig.leftArmPivot.rotation.z = MathUtils.damp(p.rig.leftArmPivot.rotation.z, 0, 12, dt);
 				p.rig.rightArmPivot.rotation.z = MathUtils.damp(p.rig.rightArmPivot.rotation.z, 0, 12, dt);
 				p.rig.body.rotation.x = MathUtils.damp(p.rig.body.rotation.x, speed * .025, 10, dt);
@@ -51699,10 +51969,33 @@ function haptic(ms = 14) {
 		if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(ms);
 	} catch {}
 }
-var TouchControls = ({ hasBall, forceVisible = false, onMoveChange, onShootHold, onPass, onSkill, onSprint }) => {
+var TouchControls = ({ hasBall, forceVisible = false, onMoveChange, onShootHold, onPass, onSwitch, onSkill, onSprint, onPressHold, onTackle, onSlide }) => {
 	const padRef = import_react.useRef(null);
 	const knobRef = import_react.useRef(null);
 	const activeIdRef = import_react.useRef(null);
+	const shootHoldRef = import_react.useRef(onShootHold);
+	const pressHoldRef = import_react.useRef(onPressHold);
+	const sprintRef = import_react.useRef(onSprint);
+	import_react.useEffect(() => {
+		shootHoldRef.current = onShootHold;
+		pressHoldRef.current = onPressHold;
+		sprintRef.current = onSprint;
+	}, [
+		onShootHold,
+		onPressHold,
+		onSprint
+	]);
+	import_react.useEffect(() => {
+		if (hasBall) pressHoldRef.current(false);
+		else shootHoldRef.current(false);
+	}, [hasBall]);
+	import_react.useEffect(() => {
+		return () => {
+			shootHoldRef.current(false);
+			pressHoldRef.current(false);
+			sprintRef.current(false);
+		};
+	}, []);
 	const handlePadMove = (clientX, clientY) => {
 		const el = padRef.current;
 		if (!el) return;
@@ -51753,12 +52046,13 @@ var TouchControls = ({ hasBall, forceVisible = false, onMoveChange, onShootHold,
 				ref: knobRef,
 				className: "w-12 h-12 rounded-full bg-[#f2b72c] border-2 border-white/90 shadow-lg transition-transform duration-75"
 			})
-		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 			className: "pointer-events-auto flex flex-col items-end gap-3",
-			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+			children: hasBall ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "flex items-center gap-3",
 				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
+					"aria-label": "Sprint",
 					onPointerDown: (e) => {
 						e.preventDefault();
 						haptic(10);
@@ -51767,31 +52061,34 @@ var TouchControls = ({ hasBall, forceVisible = false, onMoveChange, onShootHold,
 					onPointerUp: () => onSprint(false),
 					onPointerCancel: () => onSprint(false),
 					onPointerLeave: () => onSprint(false),
-					className: "w-14 h-14 rounded-full bg-[#090b0f]/75 active:bg-white/25 border border-white/30 text-white font-display font-bold text-xs tracking-wider cursor-pointer",
+					className: "w-14 h-14 rounded-full bg-[#090b0f]/75 active:bg-white/25 border border-white/30 text-white font-display font-bold text-xs tracking-wider cursor-pointer touch-none",
 					children: "RUN"
 				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
+					"aria-label": "Skill move",
 					onPointerDown: (e) => {
 						e.preventDefault();
 						haptic(18);
 						onSkill();
 					},
-					className: "w-14 h-14 rounded-full bg-[#2f80ed]/85 active:bg-[#2f80ed] border border-white/35 text-white font-display font-bold text-xs tracking-wider cursor-pointer",
+					className: "w-14 h-14 rounded-full bg-[#2f80ed]/85 active:bg-[#2f80ed] border border-white/35 text-white font-display font-bold text-xs tracking-wider cursor-pointer touch-none",
 					children: "SKILL"
 				})]
 			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "flex items-center gap-3",
 				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
+					"aria-label": "Pass ball",
 					onPointerDown: (e) => {
 						e.preventDefault();
 						haptic(14);
 						onPass();
 					},
-					className: "w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-sm tracking-wide cursor-pointer",
-					children: hasBall ? "PASS" : "SWAP"
+					className: "w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-sm tracking-wide cursor-pointer touch-none",
+					children: "PASS"
 				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
+					"aria-label": "Hold to shoot",
 					onPointerDown: (e) => {
 						e.preventDefault();
 						haptic(22);
@@ -51800,10 +52097,59 @@ var TouchControls = ({ hasBall, forceVisible = false, onMoveChange, onShootHold,
 					onPointerUp: () => onShootHold(false),
 					onPointerCancel: () => onShootHold(false),
 					onPointerLeave: () => onShootHold(false),
-					className: "w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer",
-					children: hasBall ? "SHOOT" : "TACKLE"
+					className: "w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-sm tracking-wide shadow-xl cursor-pointer touch-none",
+					children: "SHOOT"
 				})]
-			})]
+			})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex items-center gap-3",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					"aria-label": "Hold to press and jockey",
+					onPointerDown: (e) => {
+						e.preventDefault();
+						haptic(10);
+						onPressHold(true);
+					},
+					onPointerUp: () => onPressHold(false),
+					onPointerCancel: () => onPressHold(false),
+					onPointerLeave: () => onPressHold(false),
+					className: "w-14 h-14 rounded-full bg-[#0f766e]/85 active:bg-[#14b8a6] border border-white/35 text-white font-display font-bold text-[11px] tracking-wider cursor-pointer touch-none",
+					children: "PRESS"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					"aria-label": "Slide tackle",
+					onPointerDown: (e) => {
+						e.preventDefault();
+						haptic(20);
+						onSlide();
+					},
+					className: "w-14 h-14 rounded-full bg-[#d9532f]/90 active:bg-[#e86642] border border-white/35 text-white font-display font-bold text-[11px] tracking-wider cursor-pointer touch-none",
+					children: "SLIDE"
+				})]
+			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex items-center gap-3",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					"aria-label": "Switch defender",
+					onPointerDown: (e) => {
+						e.preventDefault();
+						haptic(12);
+						onSwitch();
+					},
+					className: "w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-xs tracking-wide cursor-pointer touch-none",
+					children: "SWITCH"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					"aria-label": "Standing tackle",
+					onPointerDown: (e) => {
+						e.preventDefault();
+						haptic(22);
+						onTackle();
+					},
+					className: "w-[72px] h-[72px] rounded-full bg-[#f2b72c] active:brightness-110 border-2 border-white/90 text-[#090b0f] font-display font-extrabold text-xs tracking-wide shadow-xl cursor-pointer touch-none",
+					children: "TACKLE"
+				})]
+			})] })
 		})]
 	});
 };
@@ -53044,10 +53390,16 @@ function App() {
 												" ",
 												hud.hasBall ? "Pass" : "Switch"
 											] }),
-											/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
+											hud.hasBall ? /* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
 												className: "text-white",
 												children: "L"
-											}), " Skill"] }),
+											}), " Skill"] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
+												className: "text-white",
+												children: "X"
+											}), " Slide"] }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
+												className: "text-white",
+												children: "F"
+											}), " Press"] })] }),
 											/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
 												className: "text-white",
 												children: "Shift"
@@ -53075,10 +53427,16 @@ function App() {
 							if (engineRef.current) engineRef.current.touchInput.shootHeld = held;
 						},
 						onPass: () => engineRef.current?.triggerTouchAction("pass"),
+						onSwitch: () => engineRef.current?.triggerTouchAction("switch"),
 						onSkill: () => engineRef.current?.triggerTouchAction("skill"),
 						onSprint: (held) => {
 							if (engineRef.current) engineRef.current.touchInput.sprint = held;
-						}
+						},
+						onPressHold: (held) => {
+							if (engineRef.current) engineRef.current.touchInput.pressHeld = held;
+						},
+						onTackle: () => engineRef.current?.triggerTouchAction("tackle"),
+						onSlide: () => engineRef.current?.triggerTouchAction("slide")
 					}),
 					hud.paused && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 						className: "pointer-events-auto fixed inset-0 z-40 bg-[#090b0f]/82 flex items-center justify-center p-6",

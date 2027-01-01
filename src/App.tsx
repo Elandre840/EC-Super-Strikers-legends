@@ -1162,7 +1162,14 @@ export default function App() {
                 <span><strong className="text-white">WASD</strong> Move</span>
                 <span><strong className="text-white">Space</strong> {hud.hasBall ? 'Shoot (Hold)' : 'Tackle'}</span>
                 <span><strong className="text-white">J</strong> {hud.hasBall ? 'Pass' : 'Switch'}</span>
-                <span><strong className="text-white">L</strong> Skill</span>
+                {hud.hasBall ? (
+                  <span><strong className="text-white">L</strong> Skill</span>
+                ) : (
+                  <>
+                    <span><strong className="text-white">X</strong> Slide</span>
+                    <span><strong className="text-white">F</strong> Press</span>
+                  </>
+                )}
                 <span><strong className="text-white">Shift</strong> Sprint</span>
               </div>
               {hud.trickStreak > 0 && (
@@ -1193,12 +1200,20 @@ export default function App() {
                 }
               }}
               onPass={() => engineRef.current?.triggerTouchAction('pass')}
+              onSwitch={() => engineRef.current?.triggerTouchAction('switch')}
               onSkill={() => engineRef.current?.triggerTouchAction('skill')}
               onSprint={(held) => {
                 if (engineRef.current) {
                   engineRef.current.touchInput.sprint = held;
                 }
               }}
+              onPressHold={(held) => {
+                if (engineRef.current) {
+                  engineRef.current.touchInput.pressHeld = held;
+                }
+              }}
+              onTackle={() => engineRef.current?.triggerTouchAction('tackle')}
+              onSlide={() => engineRef.current?.triggerTouchAction('slide')}
             />
           )}
 

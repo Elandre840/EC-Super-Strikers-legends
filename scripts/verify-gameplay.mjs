@@ -301,7 +301,7 @@ test('Controller mappings, touch buttons, Striker Card export, and offline stora
   assert.ok(engineSrc.includes('autoSwitchHoldTimer = 0.22'));
 
   const touchSrc = read('src/components/TouchControls.tsx');
-  for (const label of ['RUN', 'SKILL', 'PASS', 'SWAP', 'SHOOT', 'TACKLE']) {
+  for (const label of ['RUN', 'SKILL', 'PASS', 'SHOOT', 'PRESS', 'SLIDE', 'SWITCH', 'TACKLE']) {
     assert.ok(touchSrc.includes(label), `Missing touch control label: ${label}`);
   }
 
