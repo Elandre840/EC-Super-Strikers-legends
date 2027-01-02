@@ -9,6 +9,7 @@ export interface ArenaBuild {
   crowdBasePositions: Float32Array;
   crowdCount: number;
   rainPoints: THREE.Points;
+  presentationGroup: THREE.Group;
   dispose: () => void;
 }
 
@@ -32,6 +33,8 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   };
 
   const group = new THREE.Group();
+  const presentationGroup = new THREE.Group();
+  group.add(presentationGroup);
 
   // 1. Extended dusk surrounding ground (never a floating box in a void!)
   const surroundGeo = track(new THREE.CircleGeometry(140, 48));
@@ -103,7 +106,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     geo.scale(1.4, ht / rad, 0.9);
     const mesh = new THREE.Mesh(geo, hillMat);
     mesh.position.set(x, y, z);
-    group.add(mesh);
+    presentationGroup.add(mesh);
   });
 
   // Distant twinkling township house lights via InstancedMesh
@@ -129,7 +132,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   houseLights.instanceMatrix.needsUpdate = true;
   if (houseLights.instanceColor) houseLights.instanceColor.needsUpdate = true;
   houseLights.computeBoundingSphere();
-  group.add(houseLights);
+  presentationGroup.add(houseLights);
 
   // 4. Perimeter rebound boards / Street Kings cage
   const boardH = isStreetCage ? 1.45 : 0.95;
@@ -356,7 +359,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     );
     tier.position.set(0, (0.9 + t * 0.85) / 2, -(halfH + 2.8 + t * 1.9));
     tier.receiveShadow = true;
-    group.add(tier);
+    presentationGroup.add(tier);
   }
   // Grandstand overhanging canopy + warm amber LED fascia ribbon
   const canopy = new THREE.Mesh(
@@ -365,14 +368,14 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   );
   canopy.position.set(0, 7.6, -(halfH + 5.8));
   canopy.rotation.x = 0.08;
-  group.add(canopy);
+  presentationGroup.add(canopy);
 
   const ribbon = new THREE.Mesh(
     track(new THREE.BoxGeometry(halfW * 2 + 9, 0.24, 0.18)),
     amberRibbonMat,
   );
   ribbon.position.set(0, 7.18, -(halfH + 1.25));
-  group.add(ribbon);
+  presentationGroup.add(ribbon);
 
   // Low side stands behind left and right goals
   ([-1, 1] as const).forEach((sx) => {
@@ -382,7 +385,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
         standMat,
       );
       endTier.position.set(sx * (halfW + 3.4 + t * 1.7), (0.85 + t * 0.8) / 2, 0);
-      group.add(endTier);
+      presentationGroup.add(endTier);
     }
   });
 
@@ -440,7 +443,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   crowdMesh.instanceMatrix.needsUpdate = true;
   if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
   crowdMesh.computeBoundingSphere();
-  group.add(crowdMesh);
+  presentationGroup.add(crowdMesh);
 
   // 7. Four Iconic Floodlight Towers
   const bulbMat = track(
@@ -504,7 +507,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     bank.add(cone);
 
     tower.add(bank);
-    group.add(tower);
+    presentationGroup.add(tower);
   });
 
   // 8. Atmospheric fine rain streaks illuminated by the floodlights
@@ -537,6 +540,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     crowdBasePositions,
     crowdCount,
     rainPoints,
+    presentationGroup,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },

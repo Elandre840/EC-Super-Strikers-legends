@@ -40,8 +40,12 @@ export function resolveLocomotionState({
   tackleRecoveryTimer = 0,
   diveTimer = 0,
   skillTimer = 0,
+  shieldIntensity = 0,
+  isKeeper = false,
+  gkRecoveryTimer = 0,
 }) {
   if (diveTimer > 0) return 'DIVE';
+  if (isKeeper && gkRecoveryTimer > 0) return 'GK_RECOVER';
   if (skillTimer > 0) return 'SKILL';
   if (tackleTimer > 0) return isSlideTackle ? 'SLIDE' : 'TACKLE';
   if (kickAnim > 0) return kickType === 'shot' ? 'SHOOT' : 'PASS';
@@ -50,12 +54,14 @@ export function resolveLocomotionState({
   const decel = dt > 1e-4 ? (speed - prevSpeed) / dt : 0;
   const sharpTurn = cutBackTimer > 0 || (speed > 2.2 && Math.abs(turnRate) > 3.6);
   if (sharpTurn) return 'TURN';
+  if (hasBall && shieldIntensity > 0.35 && speed < 6.2) return 'SHIELD';
   if (hasBall && speed > 0.35) return 'DRIBBLE';
   if (speed > 3.5 && decel < -6.5) return 'TURN';
   if (speed >= 8.0) return 'SPRINT';
   if (speed >= 5.6) return 'RUN';
   if (speed >= 3.0) return 'JOG';
   if (speed >= 0.32) return 'WALK';
+  if (isKeeper && !hasBall) return 'GK_READY';
   return 'IDLE';
 }
 
@@ -112,6 +118,14 @@ export function computeLocomotionPose(out, input) {
     diveHeight = 0.5,
     isPressing = false,
     isDefending = false,
+    shieldIntensity = 0,
+    contactTimer = 0,
+    contactSide = 0,
+    balance = 1,
+    isKeeper = false,
+    gkRecoveryTimer = 0,
+    gkRecoveryDuration = 0.30,
+    gkDiveType = 'none',
   } = input;
 
   const state = resolveLocomotionState(input);
@@ -131,23 +145,85 @@ export function computeLocomotionPose(out, input) {
   out.rightArmZ = 0;
   out.blendLambda = 13;
 
-  // 1) Goalkeeper dive (preserves existing reach/arc language)
+  // 1) Context-sensitive goalkeeper dives & reaction blocks (strictly visual)
   if (diveTimer > 0 && diveDuration > 0.01) {
     const prog = clamp(1 - diveTimer / diveDuration, 0, 1);
     const arc = Math.sin(prog * Math.PI);
-    const tilt = diveDir !== 0 ? 1.18 * arc : 0.22 * arc;
-    out.bodyRoll = diveDir * tilt;
-    out.bodyPitch = diveDir === 0 ? 0.32 * arc : 0.08 * arc;
-    out.bodyX = -diveDir * 0.28 * arc;
-    out.bodyY = Math.max(0, (0.12 + diveHeight * 0.28) * arc);
-    const armReach = diveDir !== 0 ? -2.45 * arc : -1.35 * arc;
-    out.leftArmX = armReach;
-    out.rightArmX = armReach;
-    out.leftArmZ = diveDir * 0.35 * arc;
-    out.rightArmZ = diveDir * 0.35 * arc;
-    out.leftLegX = 0.25 * arc;
-    out.rightLegX = -0.25 * arc;
+    const launch = Math.sin(Math.min(1, prog * 2.2) * Math.PI * 0.5) * (prog < 0.72 ? 1 : lerp(1, 0.45, (prog - 0.72) / 0.28));
+
+    if (gkDiveType === 'block_stand' || diveDir === 0) {
+      // Compact close-range reaction block / starfish spread
+      out.bodyY = -0.10 * launch;
+      out.bodyPitch = 0.28 * launch;
+      out.bodyRoll = 0;
+      out.leftArmX = -1.25 * launch;
+      out.rightArmX = -1.25 * launch;
+      out.leftArmZ = -0.82 * launch;
+      out.rightArmZ = 0.82 * launch;
+      out.leftLegX = 0.34 * launch;
+      out.rightLegX = -0.34 * launch;
+      out.blendLambda = 24;
+      return out;
+    }
+
+    const isLow = gkDiveType.startsWith('dive_low_') || diveHeight < 0.34;
+    const isHigh = gkDiveType.startsWith('dive_high_') || diveHeight >= 0.68;
+
+    if (isLow) {
+      // Low diving smother/parry skimming along the grass
+      out.bodyRoll = diveDir * 1.42 * launch;
+      out.bodyPitch = 0.14 * launch;
+      out.bodyX = -diveDir * 0.36 * launch;
+      out.bodyY = -0.22 * launch;
+      out.leftArmX = -2.35 * launch;
+      out.rightArmX = -2.15 * launch;
+      out.leftArmZ = diveDir * 0.28 * launch;
+      out.rightArmZ = diveDir * 0.28 * launch;
+      out.leftLegX = 0.28 * launch;
+      out.rightLegX = -0.32 * launch;
+    } else if (isHigh) {
+      // Explosive upward corner fingertip dive
+      out.bodyRoll = diveDir * 1.08 * arc;
+      out.bodyPitch = -0.06 * arc;
+      out.bodyX = -diveDir * 0.34 * arc;
+      out.bodyY = Math.max(0, (0.32 + diveHeight * 0.32) * arc);
+      out.leftArmX = -2.75 * arc;
+      out.rightArmX = -2.65 * arc;
+      out.leftArmZ = diveDir * 0.42 * arc;
+      out.rightArmZ = diveDir * 0.42 * arc;
+      out.leftLegX = 0.32 * arc;
+      out.rightLegX = -0.22 * arc;
+    } else {
+      // Mid-height full horizontal extension dive
+      out.bodyRoll = diveDir * 1.24 * launch;
+      out.bodyPitch = 0.08 * launch;
+      out.bodyX = -diveDir * 0.32 * launch;
+      out.bodyY = Math.max(0, 0.14 * arc);
+      out.leftArmX = -2.52 * launch;
+      out.rightArmX = -2.42 * launch;
+      out.leftArmZ = diveDir * 0.36 * launch;
+      out.rightArmZ = diveDir * 0.36 * launch;
+      out.leftLegX = 0.26 * launch;
+      out.rightLegX = -0.26 * launch;
+    }
     out.blendLambda = 22;
+    return out;
+  }
+
+  // 1b) Smooth goalkeeper landing / push-up recovery back toward ready stance
+  if (isKeeper && gkRecoveryTimer > 0 && gkRecoveryDuration > 0.01) {
+    const rec = clamp(gkRecoveryTimer / gkRecoveryDuration, 0, 1);
+    const prevDir = diveDir !== 0 ? diveDir : 0;
+    out.bodyY = -0.18 * rec;
+    out.bodyPitch = 0.26 * rec;
+    out.bodyRoll = prevDir * 0.46 * rec;
+    out.leftArmX = -0.85 * rec;
+    out.rightArmX = -0.85 * rec;
+    out.leftArmZ = -0.42 * rec;
+    out.rightArmZ = 0.42 * rec;
+    out.leftLegX = 0.24 * rec;
+    out.rightLegX = -0.24 * rec;
+    out.blendLambda = 16;
     return out;
   }
 
@@ -254,6 +330,16 @@ export function computeLocomotionPose(out, input) {
     else out.rightLegX += closeBias * sinP;
   }
 
+  // Athletic crouched goalkeeper ready stance when tracking play without possession
+  if (isKeeper && !hasBall) {
+    out.bodyY -= 0.068;
+    out.bodyPitch = clamp(out.bodyPitch + 0.15, 0.10, 0.32);
+    out.leftArmX = lerp(out.leftArmX, -0.78, 0.75);
+    out.rightArmX = lerp(out.rightArmX, -0.78, 0.75);
+    out.leftArmZ = -0.34;
+    out.rightArmZ = 0.34;
+  }
+
   // 4) Missed-tackle recovery posture (visible weight recovery, never locks controls)
   if (tackleRecoveryTimer > 0) {
     const rec = clamp(tackleRecoveryTimer / 0.38, 0, 1);
@@ -261,6 +347,40 @@ export function computeLocomotionPose(out, input) {
     out.bodyPitch += 0.12 * rec;
     out.leftArmZ -= 0.22 * rec;
     out.rightArmZ += 0.22 * rec;
+  }
+
+  // 4b) Natural ball shielding posture (lowered base, protective wide arm, braced torso)
+  if (hasBall && shieldIntensity > 0.04) {
+    const s = clamp(shieldIntensity, 0, 1);
+    out.bodyY -= 0.052 * s;
+    out.bodyPitch = clamp(out.bodyPitch + 0.085 * s, -0.14, 0.36);
+    const guardSide = contactSide !== 0 ? contactSide : 1;
+    out.bodyYaw += guardSide * 0.18 * s;
+    out.bodyRoll = clamp(out.bodyRoll - guardSide * 0.08 * s, -0.28, 0.28);
+    // Widen rear/shielding arm gently to hold space without colliding
+    out.leftArmZ -= 0.24 * s;
+    out.rightArmZ += 0.24 * s;
+    out.leftArmX -= 0.18 * s;
+    out.rightArmX -= 0.12 * s;
+  }
+
+  // 4c) Shoulder contact bump & balance recovery feedback (strictly visual)
+  if (contactTimer > 0) {
+    const c = clamp(contactTimer / 0.30, 0, 1);
+    const cSide = contactSide !== 0 ? contactSide : 1;
+    out.bodyRoll = clamp(out.bodyRoll + cSide * 0.16 * c, -0.34, 0.34);
+    out.bodyYaw += -cSide * 0.12 * c;
+    out.bodyY -= 0.03 * c;
+    out.leftArmZ -= 0.16 * c;
+    out.rightArmZ += 0.16 * c;
+  }
+  const offBalance = clamp((0.96 - balance) / 0.61, 0, 1);
+  if (offBalance > 0.04) {
+    const wobble = Math.sin(phase * 1.35) * 0.09 * offBalance;
+    out.bodyRoll = clamp(out.bodyRoll + wobble, -0.36, 0.36);
+    out.bodyPitch = clamp(out.bodyPitch + 0.07 * offBalance, -0.18, 0.38);
+    out.leftArmZ -= 0.20 * offBalance;
+    out.rightArmZ += 0.20 * offBalance;
   }
 
   // 5) Shot charge anticipation (visual load only — zero delay on shot release)

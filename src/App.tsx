@@ -500,6 +500,7 @@ export default function App() {
       ...(overrideConfig || localVersusConfig),
       enabled: true,
     });
+    const lvTeamSize: TeamSize = normalized.teamSize === 3 ? 3 : 5;
     const lvAwayClub =
       world.clubs.find((c) => c.id === selectedOpponentId && c.id !== homeClub.id) ||
       world.clubs.find((c) => c.id !== homeClub.id) ||
@@ -515,12 +516,12 @@ export default function App() {
     engineRef.current?.startMatch({
       mode: 'quick',
       difficulty: 'regular',
-      teamSize: 3,
+      teamSize: lvTeamSize,
       homeClub,
       awayClub: lvAwayClub,
       profile,
       world,
-      selectedSquad: getActiveSquadPlayers(roster, squadSelection, 3),
+      selectedSquad: getActiveSquadPlayers(roster, squadSelection, lvTeamSize),
       selectedHeroId: activeHeroPlayer.id,
       localVersus: normalized,
     });
@@ -1115,7 +1116,9 @@ export default function App() {
                       LOCAL VERSUS
                     </h2>
                     <p className="text-xs text-[#a8adba] mt-1">
-                      3v3 · Global Camera · Offline · One Device
+                      {(localVersusConfig.teamSize ?? 5) === 5
+                        ? '5v5 (4+GK) · 50×31 m Pitch · Offline'
+                        : '3v3 (2+GK) · 32×20 m Pitch · Offline'}
                     </p>
                   </div>
                   <button
@@ -1126,6 +1129,56 @@ export default function App() {
                   >
                     <X className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* Format & Camera Selection */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="block text-[11px] text-[#a8adba] mb-1">Match Format</span>
+                    <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Local Versus format">
+                      {([5, 3] as TeamSize[]).map((sz) => {
+                        const active = (localVersusConfig.teamSize ?? 5) === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() =>
+                              setLocalVersusConfig((prev) =>
+                                normalizeLocalVersusConfig({ ...prev, teamSize: sz }),
+                              )
+                            }
+                            className={`min-h-10 rounded-lg border text-xs font-bold tracking-wide cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#f2b72c] border-[#f2b72c] text-[#090b0f]'
+                                : 'bg-[#090b0f] border-white/15 text-white/80 hover:text-white'
+                            }`}
+                          >
+                            {sz === 5 ? '5v5 (4+GK)' : '3v3 (2+GK)'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <label className="block text-[11px] text-[#a8adba]">
+                    <span className="block mb-1">Match Camera</span>
+                    <select
+                      aria-label="Local Versus camera mode"
+                      value={localVersusConfig.cameraMode ?? 'broadcast'}
+                      onChange={(e) =>
+                        setLocalVersusConfig((prev) =>
+                          normalizeLocalVersusConfig({
+                            ...prev,
+                            cameraMode: e.target.value as CameraSettings['mode'],
+                          }),
+                        )
+                      }
+                      className="w-full min-h-10 rounded-lg bg-[#090b0f] border border-white/15 px-2.5 text-sm text-white"
+                    >
+                      <option value="broadcast">Broadcast / Tele (Default)</option>
+                      <option value="global">Global</option>
+                      <option value="side">Side</option>
+                    </select>
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1269,7 +1322,7 @@ export default function App() {
           <div className="flex items-start justify-between px-4 md:px-6 pt-4">
             <div className="text-xs text-white/70 hidden sm:block bg-[#090b0f]/80 border border-white/10 px-3 py-1.5 rounded-lg">
               {hud.isLocalVersus
-                ? `3v3 · Local Versus · ${world.town}`
+                ? `${hud.teamSize}v${hud.teamSize} · Local Versus · ${world.town}`
                 : `${hud.teamSize}v${hud.teamSize} · ${mode === 'street' ? 'Street Kings Cage' : mode === 'tournament' ? 'Community Cup' : 'Quick Match'} · ${world.town}`}
             </div>
 
@@ -1564,13 +1617,24 @@ export default function App() {
                 <section aria-labelledby="camera-settings-title" className="text-left border-t border-white/10 pt-4 space-y-3">
                   <h3 id="camera-settings-title" className="font-display font-bold text-xl text-white">Camera Settings</h3>
                   <label className="block text-xs text-[#a8adba]">
-                    <span className="block mb-1">Mode</span>
+                    <span className="block mb-1">
+                      Mode{hud.isLocalVersus ? ' (This Local Versus match)' : ''}
+                    </span>
                     <select
-                      value={cameraSettings.mode}
-                      onChange={(event) => handleCameraSettingsChange('mode', event.target.value as CameraSettings['mode'])}
+                      value={hud.isLocalVersus ? (activeLocalVersus.cameraMode ?? 'broadcast') : cameraSettings.mode}
+                      onChange={(event) => {
+                        const nextMode = event.target.value as CameraSettings['mode'];
+                        if (hud.isLocalVersus) {
+                          setActiveLocalVersus((prev) => ({ ...prev, cameraMode: nextMode }));
+                          engineRef.current?.setLocalVersusCameraMode(nextMode);
+                        } else {
+                          handleCameraSettingsChange('mode', nextMode);
+                        }
+                      }}
                       className="w-full min-h-11 rounded-lg bg-[#090b0f] border border-white/15 px-3 text-sm text-white"
                     >
-                      <option value="follow">Follow</option>
+                      <option value="broadcast">Broadcast / Tele</option>
+                      {!hud.isLocalVersus && <option value="follow">Third-Person Follow</option>}
                       <option value="global">Global</option>
                       <option value="side">Side</option>
                     </select>

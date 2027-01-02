@@ -2,12 +2,14 @@ export type GameMode = 'quick' | 'street' | 'tournament';
 export type Difficulty = 'rookie' | 'regular' | 'legend';
 export type TeamSize = 3 | 5;
 export type CommentaryLang = 'English' | 'isiXhosa' | 'Afrikaans';
-export type CameraMode = 'follow' | 'global' | 'side';
+export type CameraMode = 'broadcast' | 'follow' | 'global' | 'side';
 export type LocalInputDevice = 'gamepad' | 'touch' | 'keyboard';
 export interface LocalVersusConfig {
   enabled: boolean;
   homeInput: LocalInputDevice;
   awayInput: LocalInputDevice;
+  teamSize?: TeamSize;
+  cameraMode?: CameraMode;
 }
 export interface CameraSettings {
   mode: CameraMode;

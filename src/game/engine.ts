@@ -22,11 +22,17 @@ import { createBallTexture, createContactShadowTexture } from './textures';
 import {
   calculateGoalkeeperSaveProbability,
   claimGoalkeeperSaveDecision,
+  classifyGoalkeeperDive,
+  computeGoalkeeperPositionTarget,
+  computeSaveDeflection,
+  getGoalkeeperRecoveryDuration,
 } from './goalkeeperBalance.mjs';
 import {
   DEFAULT_CAMERA_SETTINGS,
   dampCameraValue,
+  getTargetCameraFov,
   normalizeCameraSettings,
+  projectCameraRelativeMovement,
   updateCameraTarget,
 } from './cameraSettings.mjs';
 import {
@@ -65,12 +71,22 @@ import {
   wrapAngleDelta,
 } from './locomotionAnim.mjs';
 import {
+  CONTACT_COOLDOWN_SEC,
+  computeBallShieldFactor,
+  evaluateShoulderChallenge,
+  getPhysicalTackleReachMultiplier,
+  resolvePairCollision,
+  stepBalanceAndContactTimers,
+} from './physicalTuning.mjs';
+import {
   clearInputEdges,
   computeJockeySpot,
   copyInputState,
   createEmptyInputState,
   DEFAULT_LOCAL_VERSUS_CONFIG,
   getDeviceForTeam,
+  getPitchDimensions,
+  normalizeLocalVersusCameraMode,
   normalizeLocalVersusConfig,
   resetInputState,
 } from './localVersus.mjs';
@@ -151,11 +167,20 @@ interface SimPlayer {
   diveDuration: number;
   diveDir: number;
   diveHeight: number;
+  gkRecoveryTimer: number;
+  gkRecoveryDuration: number;
+  gkDiveType: string;
   keeperHoldTimer: number;
   lastEvalShotId: number;
   receiverState: ReceiverState;
   receiveAssistTimer: number;
   receiveAssistDuration: number;
+  balance: number;
+  contactCooldown: number;
+  contactTimer: number;
+  contactSide: number;
+  shieldIntensity: number;
+  shieldTimer: number;
   rig: PlayerRig;
   speedMult: number;
 }
@@ -327,12 +352,41 @@ const _animInput = {
   isPressing: false,
   isDefending: false,
   skillTimer: 0,
+  shieldIntensity: 0,
+  contactTimer: 0,
+  contactSide: 0,
+  balance: 1,
+  isKeeper: false,
+  gkRecoveryTimer: 0,
+  gkRecoveryDuration: 0.30,
+  gkDiveType: 'none',
 };
 const _jockeySpotOut = { x: 0, z: 0 };
+const _camMoveOut = { mx: 0, mz: 0 };
+const _gkPosOut = { targetX: 0, targetZ: 0, isOneOnOne: false, depthOffset: 1.2 };
+const _gkDeflectOut = { vx: 0, vy: 0, vz: 0 };
+const _pairContactOut = {
+  collided: false,
+  type: 'side' as 'head_on' | 'side' | 'rear',
+  nx: 0,
+  nz: 0,
+  closingSpeed: 0,
+  overlap: 0,
+  relSpeed: 0,
+  impactSeverity: 0,
+};
+const _challengeOut = {
+  outcome: 'none' as 'none' | 'hold' | 'jostle' | 'dislodge',
+  pushX: 0,
+  pushZ: 0,
+  carrierBalanceLoss: 0,
+  challengerBalanceLoss: 0,
+  knockBallSpeed: 0,
+};
 const _localVersusCameraSettings: CameraSettings = {
-  mode: 'global',
+  mode: 'broadcast',
   zoom: 1.0,
-  height: 0.5,
+  height: 0.0,
   smoothing: 4.5,
 };
 
@@ -343,6 +397,8 @@ export class StreetFootballEngine {
   private camera: THREE.PerspectiveCamera;
   private cameraSettings: CameraSettings = { ...DEFAULT_CAMERA_SETTINGS };
   private cameraTarget = { x: 0, y: 14, z: 19, lookX: 0, lookY: 0.7, lookZ: 0 };
+  private cameraLook = new THREE.Vector3(0, 0.7, 0);
+  private cameraFollowYaw = Math.PI / 2;
   private isSoftwareGl: boolean;
   private graphicsConfig: GraphicsProfileConfig;
   private frameId = 0;
@@ -745,21 +801,14 @@ export class StreetFootballEngine {
     const is5v5 = config.teamSize === 5;
     this.teamSize = is5v5 ? 5 : 3;
 
-    // Sprint 1 expanded pitch dimensions (proportional for 3v3 & 5v5)
-    if (is5v5) {
-      this.halfW = isStreet ? 16.1 : 18.7;
-      this.halfH = isStreet ? 10.1 : 11.7;
-      this.goalHalfWidth = isStreet ? 2.7 : 3.05;
-      this.goalHeight = isStreet ? 2.15 : 2.4;
-      this.goalDepth = 1.75;
-    } else {
-      this.halfW = isStreet ? 13.3 : 15.9;
-      this.halfH = isStreet ? 8.2 : 9.9;
-      this.goalHalfWidth = isStreet ? 2.35 : 2.75;
-      this.goalHeight = isStreet ? 2.05 : 2.3;
-      this.goalDepth = 1.65;
-    }
-    this.matchDuration = isStreet ? 60 : 90;
+    // Configurable pitch dimensions (5v5 Quick & Local Versus expanded to 50.0 x 31.2 m)
+    const pitchDims = getPitchDimensions(this.teamSize, isStreet);
+    this.halfW = pitchDims.halfW;
+    this.halfH = pitchDims.halfH;
+    this.goalHalfWidth = pitchDims.goalHalfWidth;
+    this.goalHeight = pitchDims.goalHeight;
+    this.goalDepth = pitchDims.goalDepth;
+    this.matchDuration = pitchDims.matchDuration;
 
     // Keep shadow frustum & floodlight pools covering the full active pitch
     if (this.keyLight) {
@@ -768,7 +817,7 @@ export class StreetFootballEngine {
       sc.right = this.halfW + 10;
       sc.top = this.halfH + 10;
       sc.bottom = -(this.halfH + 10);
-      sc.far = 96;
+      sc.far = Math.max(96, this.halfW * 3.8);
       sc.updateProjectionMatrix();
     }
     if (this.floodPoolLeft && this.floodPoolRight) {
@@ -901,11 +950,20 @@ export class StreetFootballEngine {
         diveDuration: 0,
         diveDir: 0,
         diveHeight: 0,
+        gkRecoveryTimer: 0,
+        gkRecoveryDuration: 0,
+        gkDiveType: 'none',
         keeperHoldTimer: 0,
         lastEvalShotId: -1,
         receiverState: 'normal',
         receiveAssistTimer: 0,
         receiveAssistDuration: 0,
+        balance: 1,
+        contactCooldown: 0,
+        contactTimer: 0,
+        contactSide: 0,
+        shieldIntensity: 0,
+        shieldTimer: 0,
         rig,
         speedMult: styleBonus,
       });
@@ -1003,6 +1061,12 @@ export class StreetFootballEngine {
     }
 
     this.localVersus = normalizeLocalVersusConfig(config.localVersus);
+    if (this.localVersus.enabled) {
+      _localVersusCameraSettings.mode = normalizeLocalVersusCameraMode(
+        this.localVersus.cameraMode,
+        'broadcast',
+      );
+    }
     this.controlledIdx = Math.max(0, this.players.findIndex((p) => p.isHero));
     const awayOutfieldIdx = this.players.findIndex((p) => p.team === 'away' && p.role === 'striker');
     this.awayControlledIdx = awayOutfieldIdx >= 0
@@ -1095,6 +1159,12 @@ export class StreetFootballEngine {
 
   public setCameraSettings(settings: CameraSettings) {
     this.cameraSettings = normalizeCameraSettings(settings);
+  }
+
+  public setLocalVersusCameraMode(mode: CameraSettings['mode']) {
+    const resolved = normalizeLocalVersusCameraMode(mode, 'broadcast');
+    _localVersusCameraSettings.mode = resolved;
+    this.localVersus = { ...this.localVersus, cameraMode: resolved };
   }
 
   public setPerformanceDiagnosticsEnabled(enabled: boolean) {
@@ -1191,6 +1261,9 @@ export class StreetFootballEngine {
       p.diveDuration = 0;
       p.diveDir = 0;
       p.diveHeight = 0;
+      p.gkRecoveryTimer = 0;
+      p.gkRecoveryDuration = 0;
+      p.gkDiveType = 'none';
       p.keeperHoldTimer = 0;
       p.lastEvalShotId = -1;
       p.receiverState = 'normal';
@@ -1199,6 +1272,12 @@ export class StreetFootballEngine {
       p.kickAnim = 0;
       p.kickType = 'none';
       p.prevSpeed = 0;
+      p.balance = 1;
+      p.contactCooldown = 0;
+      p.contactTimer = 0;
+      p.contactSide = 0;
+      p.shieldIntensity = 0;
+      p.shieldTimer = 0;
       p.facing = p.team === 'home' ? Math.PI / 2 : -Math.PI / 2;
       p.prevFacing = p.facing;
       p.rig.root.position.set(p.x, 0, p.z);
@@ -1213,6 +1292,7 @@ export class StreetFootballEngine {
     this.wasShootHeld = false;
     this.awayShotCharge = 0;
     this.awayWasShootHeld = false;
+    this.cameraFollowYaw = Math.PI / 2;
   }
 
   private handleResize() {
@@ -1393,6 +1473,9 @@ export class StreetFootballEngine {
       this.arena.rightNet.position.x = this.halfW + this.goalDepth + this.netBulgeRight;
     }
     this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 8, dt);
+
+    // Keep full stadium visible for presentation states; hide outer scenery during active play
+    this.syncArenaPresentation();
 
     // Attract mode cinematic stadium orbit
     if (this.phase === 'attract') {
@@ -1726,6 +1809,18 @@ export class StreetFootballEngine {
     const mag = Math.hypot(mx, mz);
     mx = getNormalizedMovementComponent(mx, mag);
     mz = getNormalizedMovementComponent(mz, mag);
+
+    // Map joystick direction relative to the camera's horizontal yaw in single-player Third-Person Follow
+    if (
+      !this.localVersus.enabled &&
+      this.cameraSettings.mode === 'follow' &&
+      this.phase === 'playing' &&
+      (mx !== 0 || mz !== 0)
+    ) {
+      projectCameraRelativeMovement(_camMoveOut, mx, mz, this.cameraFollowYaw);
+      mx = _camMoveOut.mx;
+      mz = _camMoveOut.mz;
+    }
 
     const sprint =
       this.touchInput.sprint ||
@@ -2860,17 +2955,21 @@ export class StreetFootballEngine {
       let speed = (p.team === 'away' ? 6.85 * effDiffMult : 6.85) * p.speedMult;
 
       if (p.role === 'keeper') {
-        // Keep goalkeeper aligned with shot angle; modestly narrow central 1v1s
-        const ballDistGoal = Math.hypot(this.bx - ownGoalX, this.bz);
-        const isCentralOneOnOne =
-          this.owner?.team !== p.team &&
-          (this.bx - ownGoalX) * attackDir > 0 &&
-          ballDistGoal < 11.0 &&
-          Math.abs(this.bz) < 4.5;
-        const depthOffset = isCentralOneOnOne
-          ? THREE.MathUtils.lerp(2.45, 1.25, THREE.MathUtils.clamp((ballDistGoal - 4.0) / 7.0, 0, 1))
-          : 1.2;
-        const angleFactor = THREE.MathUtils.clamp(0.72 + (1 - Math.min(1, ballDistGoal / 18)) * 0.14, 0.72, 0.86);
+        const isBigPitch = this.halfW > 20;
+        const oppHasBall = Boolean(this.owner && this.owner.team !== p.team);
+        const gkPos = computeGoalkeeperPositionTarget(_gkPosOut, {
+          ownGoalX,
+          attackDir,
+          goalHalfWidth: this.goalHalfWidth,
+          ballX: this.bx,
+          ballZ: this.bz,
+          ballVx: this.bvx,
+          ballVz: this.bvz,
+          opponentHasBall: oppHasBall,
+          difficulty: this.config.difficulty,
+          isLocalVersus: this.localVersus.enabled,
+          isBigPitch,
+        });
         const maxGkZ = this.goalHalfWidth - 0.42;
 
         // If keeper holds ball, protect it during the 0.45s hold period before distributing
@@ -2890,9 +2989,19 @@ export class StreetFootballEngine {
           p.facing = this.dampAngle(p.facing, Math.atan2(attackDir, 0), 10, dt);
           return;
         } else {
-          targetX = ownGoalX + attackDir * depthOffset;
-          targetZ = THREE.MathUtils.clamp(this.bz * angleFactor, -maxGkZ, maxGkZ);
-          speed = p.team === 'away' ? Math.min(7.2 * diffMult, 8.06) : 7.5;
+          targetX = gkPos.targetX;
+          targetZ = gkPos.targetZ;
+          // Strictly symmetric goalkeeper speed in Local Versus; difficulty-scaled away GK in solo play
+          const baseGkSpeed = this.localVersus.enabled
+            ? 7.35
+            : p.team === 'away'
+              ? Math.min(7.2 * effDiffMult, 8.06)
+              : 7.5;
+          const recoverScale =
+            p.gkRecoveryTimer > 0 && p.gkRecoveryDuration > 0.01
+              ? THREE.MathUtils.lerp(1.0, 0.38, p.gkRecoveryTimer / p.gkRecoveryDuration)
+              : 1.0;
+          speed = baseGkSpeed * recoverScale;
         }
       } else if (this.owner === p) {
         // AI player dribbling toward opponent goal
@@ -2902,7 +3011,7 @@ export class StreetFootballEngine {
         speed *= 0.91;
 
         // Shoot when in range with an unblocked lane and realistic angle
-        if (distToGoal < shootRange && Math.random() < dt * (p.team === 'away' ? 1.5 * diffMult : 0.9)) {
+        if (distToGoal < shootRange && Math.random() < dt * (p.team === 'away' ? 1.5 * effDiffMult : 0.9)) {
           let isBlocked = false;
           let oppKeeperZ = 0;
           for (let i = 0; i < this.players.length; i++) {
@@ -2925,7 +3034,7 @@ export class StreetFootballEngine {
             isBlocked,
             oppKeeperZ,
             goalHalfWidth: this.goalHalfWidth,
-            difficulty: p.team === 'away' ? this.config.difficulty : 'regular',
+            difficulty: !isVersus && p.team === 'away' ? this.config.difficulty : 'regular',
             aimNoise: Math.random() * 2 - 1,
           });
           if (decision.allowed) {
@@ -2957,16 +3066,17 @@ export class StreetFootballEngine {
         }
       } else if (this.owner?.team === p.team) {
         // Attacking shape: spread wide, create passing triangles, and step clear of blockers
+        const isBigPitch = this.halfW > 20;
         if (p.role === 'striker') {
-          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 5.2, -this.halfW + 4, this.halfW - 2.6);
-          targetZ = THREE.MathUtils.clamp(-this.bz * 0.35, -3.2, 3.2);
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * (isBigPitch ? 6.8 : 5.2), -this.halfW + 4, this.halfW - 2.6);
+          targetZ = THREE.MathUtils.clamp(-this.bz * 0.35, -(isBigPitch ? 4.4 : 3.2), isBigPitch ? 4.4 : 3.2);
         } else if (p.role === 'midfielder') {
-          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 2.8, -this.halfW + 4.5, this.halfW - 3.5);
-          targetZ = p.laneBias * (this.halfH * 0.56);
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * (isBigPitch ? 3.8 : 2.8), -this.halfW + 4.5, this.halfW - 3.5);
+          targetZ = p.laneBias * (this.halfH * (isBigPitch ? 0.62 : 0.56));
         } else {
           // Defender holds resting anchor slightly behind ball for outlet pass
           targetX = THREE.MathUtils.clamp((this.bx + ownGoalX) * 0.42, -this.halfW + 3.5, this.halfW - 3.5);
-          targetZ = this.bz * 0.28 + p.laneBias * 2.0;
+          targetZ = this.bz * 0.28 + p.laneBias * (isBigPitch ? 2.6 : 2.0);
         }
 
         // Open-lane & spacing nudge: keep passing triangles open when carrier shifts side or a defender blocks the lane
@@ -3063,11 +3173,13 @@ export class StreetFootballEngine {
           targetZ = THREE.MathUtils.clamp(this.bz * 0.48, -this.halfH * 0.45, this.halfH * 0.45);
         } else if (p.role === 'midfielder') {
           // Tuck inside slightly on own wing to cut passing lanes
+          const isBigPitch = this.halfW > 20;
           targetX = THREE.MathUtils.clamp((this.bx + ownGoalX * 0.55) / 1.55, -this.halfW + 4.2, this.halfW - 4.2);
-          targetZ = THREE.MathUtils.clamp(this.bz * 0.32 + p.laneBias * (this.halfH * 0.44), -this.halfH + 1.4, this.halfH - 1.4);
+          targetZ = THREE.MathUtils.clamp(this.bz * 0.32 + p.laneBias * (this.halfH * (isBigPitch ? 0.48 : 0.44)), -this.halfH + 1.4, this.halfH - 1.4);
         } else {
           // Striker stays higher ready for counter-attacks
-          targetX = THREE.MathUtils.clamp(this.bx + attackDir * 3.8, -this.halfW + 5, this.halfW - 4);
+          const isBigPitch = this.halfW > 20;
+          targetX = THREE.MathUtils.clamp(this.bx + attackDir * (isBigPitch ? 5.2 : 3.8), -this.halfW + 5, this.halfW - 4);
           targetZ = this.bz * 0.35;
         }
       }
@@ -3123,7 +3235,12 @@ export class StreetFootballEngine {
   }
 
   private updatePlayerMovement(dt: number) {
-    this.players.forEach((p) => {
+    const owner = this.owner;
+    const ownerId = owner ? owner.id : '';
+
+    // 1) Update timers, natural shielding check, balance recovery, and integrate velocity
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
       p.prevX = p.x;
       p.prevZ = p.z;
       p.skillTimer = Math.max(0, p.skillTimer - dt);
@@ -3133,6 +3250,7 @@ export class StreetFootballEngine {
       if (wasTackling && p.tackleTimer === 0) {
         if (!p.tackleMadeContact) {
           p.tackleRecoveryTimer = p.isSlideTackle ? 0.38 : 0.18;
+          p.balance = Math.max(0.35, p.balance - (p.isSlideTackle ? 0.16 : 0.08));
         }
         p.isSlideTackle = false;
       }
@@ -3143,8 +3261,24 @@ export class StreetFootballEngine {
       p.kickAnim = Math.max(0, p.kickAnim - dt);
       p.firstTouchTimer = Math.max(0, p.firstTouchTimer - dt);
       p.cutBackTimer = Math.max(0, p.cutBackTimer - dt);
+      const wasDiving = p.diveTimer > 0;
       p.diveTimer = Math.max(0, p.diveTimer - dt);
+      if (wasDiving && p.diveTimer === 0 && p.role === 'keeper' && this.owner !== p) {
+        const recDur = getGoalkeeperRecoveryDuration(p.gkDiveType, 0.65);
+        p.gkRecoveryDuration = recDur;
+        p.gkRecoveryTimer = recDur;
+      }
+      if (p.gkRecoveryTimer > 0) {
+        p.gkRecoveryTimer = Math.max(0, p.gkRecoveryTimer - dt);
+        if (p.gkRecoveryTimer === 0) {
+          p.gkDiveType = 'none';
+          p.diveDir = 0;
+        }
+      }
       p.keeperHoldTimer = Math.max(0, p.keeperHoldTimer - dt);
+
+      const isSharpTurn = p.cutBackTimer > 0 || Math.abs(wrapAngleDelta(p.prevFacing, p.facing)) / Math.max(dt, 1e-4) > 3.8;
+      stepBalanceAndContactTimers(p, dt, isSharpTurn, p.contactTimer > 0);
 
       if (p.tackleTimer > 0) {
         const dampLambda = p.isSlideTackle ? 2.8 : 5.5;
@@ -3154,21 +3288,129 @@ export class StreetFootballEngine {
 
       p.x += p.vx * dt;
       p.z += p.vz * dt;
+    }
 
-      // Soft player-player separation so they never stack
-      this.players.forEach((q) => {
-        if (q === p) return;
-        const dx = p.x - q.x;
-        const dz = p.z - q.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 0.001 && d < 0.85) {
-          const push = (0.85 - d) * 0.5;
-          p.x += (dx / d) * push;
-          p.z += (dz / d) * push;
+    // 2) Natural ball shielding intensity for the active carrier (no extra button needed)
+    if (owner && owner.role !== 'keeper' && owner.skillTimer <= 0.08) {
+      let bestShield = 0;
+      for (let i = 0; i < this.players.length; i++) {
+        const opp = this.players[i];
+        if (opp.team === owner.team || opp.role === 'keeper') continue;
+        const s = computeBallShieldFactor(
+          owner.x,
+          owner.z,
+          owner.vx,
+          owner.vz,
+          owner.facing,
+          owner.balance,
+          owner.stamina,
+          this.bx,
+          this.bz,
+          opp.x,
+          opp.z,
+        );
+        if (s > bestShield) bestShield = s;
+      }
+      if (bestShield > 0.04) {
+        owner.shieldIntensity = THREE.MathUtils.lerp(owner.shieldIntensity, bestShield, 1 - Math.exp(-10 * dt));
+        owner.shieldTimer = 0.14;
+      }
+    }
+
+    // 3) Symmetric single-pass pair collisions + shoulder-to-shoulder challenges (Home & Away identical)
+    const count = this.players.length;
+    const ballDistToOwner = owner ? Math.hypot(this.bx - owner.x, this.bz - owner.z) : 99;
+    for (let i = 0; i < count; i++) {
+      const a = this.players[i];
+      for (let j = i + 1; j < count; j++) {
+        const b = this.players[j];
+        const collided = resolvePairCollision(_pairContactOut, a, b, dt, ownerId);
+        if (!collided || a.team === b.team) continue;
+
+        // Evaluate close shoulder-to-shoulder contest if one player currently owns the ball
+        if (this.owner && (a === this.owner || b === this.owner)) {
+          const carrier = this.owner;
+          const challenger = a === carrier ? b : a;
+          const shieldFactor = computeBallShieldFactor(
+            carrier.x,
+            carrier.z,
+            carrier.vx,
+            carrier.vz,
+            carrier.facing,
+            carrier.balance,
+            carrier.stamina,
+            this.bx,
+            this.bz,
+            challenger.x,
+            challenger.z,
+          );
+          const challenge = evaluateShoulderChallenge(
+            _challengeOut,
+            carrier,
+            challenger,
+            shieldFactor,
+            _pairContactOut.type,
+            _pairContactOut.closingSpeed,
+            ballDistToOwner,
+          );
+
+          if (challenge.outcome !== 'none') {
+            carrier.contactCooldown = CONTACT_COOLDOWN_SEC;
+            challenger.contactCooldown = CONTACT_COOLDOWN_SEC;
+            carrier.balance = Math.max(0.35, carrier.balance - challenge.carrierBalanceLoss);
+            challenger.balance = Math.max(0.35, challenger.balance - challenge.challengerBalanceLoss);
+
+            const sideC = challenge.pushX * Math.cos(carrier.facing) - challenge.pushZ * Math.sin(carrier.facing) >= 0 ? 1 : -1;
+            const sideD = -challenge.pushX * Math.cos(challenger.facing) + challenge.pushZ * Math.sin(challenger.facing) >= 0 ? 1 : -1;
+            carrier.contactTimer = Math.max(carrier.contactTimer, 0.22);
+            carrier.contactSide = sideC;
+            challenger.contactTimer = Math.max(challenger.contactTimer, 0.22);
+            challenger.contactSide = sideD;
+
+            // Gentle bounded nudge (never teleports or breaks sprint feel)
+            const nudgeScale = challenge.outcome === 'dislodge' ? 1.35 : challenge.outcome === 'jostle' ? 0.85 : 0.45;
+            carrier.vx -= challenge.pushX * nudgeScale * (challenge.outcome === 'hold' ? 0.4 : 1.0);
+            carrier.vz -= challenge.pushZ * nudgeScale * (challenge.outcome === 'hold' ? 0.4 : 1.0);
+            challenger.vx += challenge.pushX * nudgeScale * (challenge.outcome === 'dislodge' ? 0.55 : 1.0);
+            challenger.vz += challenge.pushZ * nudgeScale * (challenge.outcome === 'dislodge' ? 0.55 : 1.0);
+
+            if (challenge.outcome === 'dislodge' && this.by <= 1.05 && this.kickLockout <= 0) {
+              // Fair loose-ball knock away (no magic ownership flip, zero ping-pong!)
+              this.owner = null;
+              this.clearPassState();
+              this.pendingHomeShot = null;
+              this.activeShotId = 0;
+              this.assistCandidate = null;
+              const knockDirX = -challenge.pushX * 0.45 + (this.bx - carrier.x) * 0.55;
+              const knockDirZ = -challenge.pushZ * 0.45 + (this.bz - carrier.z) * 0.55;
+              const kLen = Math.hypot(knockDirX, knockDirZ) || 1;
+              this.bvx = (knockDirX / kLen) * challenge.knockBallSpeed;
+              this.bvz = (knockDirZ / kLen) * challenge.knockBallSpeed;
+              this.bvy = 0.55;
+              this.bSpinY *= 0.35;
+              carrier.stunTimer = Math.max(carrier.stunTimer, 0.16);
+              this.lastTouchPlayer = challenger;
+              this.lastKicker = carrier;
+              this.lastKickerIgnore = 0.24;
+              this.interceptIgnorePlayer = challenger;
+              this.interceptIgnoreTimer = 0.16;
+              this.kickLockout = 0.10;
+              this.spawnParticles(this.bx, 0.20, this.bz, 6, _whiteColor, 3.0, 0.28);
+              soundEngine.pass();
+              if (challenger.team === 'home') {
+                this.requestAutoSwitch(challenger, true);
+              } else if (carrier.team === 'home') {
+                this.trickStreak = 0;
+              }
+            }
+          }
         }
-      });
+      }
+    }
 
-      // Keep inside stadium bounds (plus tighter box clamp for goalkeepers)
+    // 4) Enforce pitch boundaries & tighter goalkeeper box bounds AFTER collision pass
+    for (let i = 0; i < count; i++) {
+      const p = this.players[i];
       if (p.role === 'keeper') {
         const attackDir = p.team === 'home' ? 1 : -1;
         const ownGoalX = -attackDir * this.halfW;
@@ -3180,7 +3422,7 @@ export class StreetFootballEngine {
         p.x = THREE.MathUtils.clamp(p.x, -this.halfW + 0.45, this.halfW - 0.45);
         p.z = THREE.MathUtils.clamp(p.z, -this.halfH + 0.45, this.halfH - 0.45);
       }
-    });
+    }
   }
 
   /**
@@ -3284,11 +3526,28 @@ export class StreetFootballEngine {
         const skillBreakReach = isSlide ? 0.68 : 0.62;
         if (victim.skillTimer > 0.10 && !(ballDist <= skillBreakReach && frontAlign > 0.35)) continue;
 
-        // Ball-side advantage: front/side challenges get full reach; from behind is heavily restricted
+        // Ball-side advantage + Sprint 3N natural shielding integration:
+        // Front/side tackles stay crisp; rear tackles against planted shielding are tempered
         const fromBehind = frontAlign < -0.20;
-        const maxBallReach = isSlide
-          ? (fromBehind ? 1.05 : 1.52)
-          : (fromBehind ? 0.84 : 1.18);
+        const shieldFactor =
+          victim.role === 'keeper'
+            ? 0
+            : computeBallShieldFactor(
+                victim.x,
+                victim.z,
+                victim.vx,
+                victim.vz,
+                victim.facing,
+                victim.balance,
+                victim.stamina,
+                this.bx,
+                this.bz,
+                tackler.x,
+                tackler.z,
+              );
+        const reachMult = getPhysicalTackleReachMultiplier(shieldFactor, fromBehind, isSlide);
+        const maxBallReach =
+          (isSlide ? (fromBehind ? 1.05 : 1.52) : (fromBehind ? 0.84 : 1.18)) * reachMult;
         const maxBodyDist = isSlide
           ? (fromBehind ? 1.18 : 1.42)
           : (fromBehind ? 0.96 : 1.05);
@@ -3298,11 +3557,16 @@ export class StreetFootballEngine {
 
         if (ballDist <= maxBallReach && bodyOk) {
           tackler.tackleMadeContact = true;
+          victim.contactCooldown = CONTACT_COOLDOWN_SEC;
+          tackler.contactCooldown = CONTACT_COOLDOWN_SEC;
           const isClean = !isSlide && ballDist <= 0.72 && !fromBehind && victim.skillTimer <= 0.10;
           const isCleanSlide = isSlide && ballDist <= 0.85 && !fromBehind && victim.skillTimer <= 0.10;
 
           if (isClean) {
             victim.stunTimer = 0.50;
+            victim.balance = Math.max(0.35, victim.balance - 0.34);
+            victim.contactTimer = 0.28;
+            victim.contactSide = toTx * Math.cos(victim.facing) - toTz * Math.sin(victim.facing) >= 0 ? 1 : -1;
             victim.firstTouchTimer = 0;
             victim.touchOffX = 0;
             victim.touchOffZ = 0;
@@ -3347,6 +3611,9 @@ export class StreetFootballEngine {
             this.bvy = isCleanSlide ? 0.95 : 1.15;
             this.bSpinY *= 0.2;
             victim.stunTimer = isCleanSlide ? 0.48 : (isSlide ? 0.28 : 0.26);
+            victim.balance = Math.max(0.35, victim.balance - (isCleanSlide ? 0.30 : 0.20));
+            victim.contactTimer = Math.max(victim.contactTimer, isCleanSlide ? 0.28 : 0.20);
+            victim.contactSide = toTx * Math.cos(victim.facing) - toTz * Math.sin(victim.facing) >= 0 ? 1 : -1;
             this.lastTouchPlayer = tackler;
             this.lastKicker = victim;
             this.lastKickerIgnore = isCleanSlide ? 0.30 : 0.18;
@@ -3722,6 +3989,9 @@ export class StreetFootballEngine {
 
       const latRatio = THREE.MathUtils.clamp(latDist / maxLatReach, 0, 1);
       const heightRatio = THREE.MathUtils.clamp((hitY - 0.45) / Math.max(0.5, this.goalHeight - 0.45), 0, 1);
+      const shotDistance = this.lastTouchPlayer
+        ? Math.hypot(hitX - this.lastTouchPlayer.x, hitZ - this.lastTouchPlayer.z)
+        : 12;
       const saveChance = calculateGoalkeeperSaveProbability({
         difficulty: this.localVersus.enabled ? 'regular' : this.config.difficulty,
         keeperTeam: gk.team,
@@ -3729,25 +3999,33 @@ export class StreetFootballEngine {
         heightRatio,
         ballSpeed,
         isPointBlank,
+        isLocalVersus: this.localVersus.enabled,
+        isRecovering: gk.gkRecoveryTimer > 0.04,
+        shotDistance,
       });
 
       // Determine dive visual direction matched to right-hand-rule local X axis
       const sideDot = (hitZ - gk.z) * -Math.sin(gk.facing) + (hitX - gk.x) * Math.cos(gk.facing);
       const diveDir = Math.abs(sideDot) > 0.28 ? (sideDot > 0 ? -1 : 1) : 0;
       const diveHeight = THREE.MathUtils.clamp((hitY - 0.4) / Math.max(0.5, this.goalHeight - 0.5), 0, 1);
-      const diveDuration = 0.36 + latRatio * 0.09;
+      const diveType = classifyGoalkeeperDive(diveDir, diveHeight, isPointBlank, latRatio);
+      const diveDuration = diveType === 'block_stand' ? 0.24 : 0.36 + latRatio * 0.09;
 
       if (Math.random() < saveChance) {
         if (gk.team === 'away') {
           this.recordPendingShotOnTarget(true);
         }
 
+        const wasRecovering = gk.gkRecoveryTimer > 0.04;
         // Synchronize visible dive motion with actual save contact point
         gk.diveDuration = diveDuration;
         gk.diveTimer = diveDuration;
         gk.diveDir = diveDir;
         gk.diveHeight = diveHeight;
-        gk.vz = THREE.MathUtils.clamp((hitZ - gk.z) * 5.2, -7.2, 7.2);
+        gk.gkDiveType = diveType;
+        gk.gkRecoveryTimer = 0;
+        gk.gkRecoveryDuration = getGoalkeeperRecoveryDuration(diveType, latRatio);
+        gk.vz = diveType === 'block_stand' ? 0 : THREE.MathUtils.clamp((hitZ - gk.z) * 5.2, -7.2, 7.2);
         gk.vx = 0;
 
         this.bx = hitX;
@@ -3759,7 +4037,8 @@ export class StreetFootballEngine {
         const isCatch =
           ballSpeed < 16.0 &&
           latRatio < 0.58 &&
-          hitY < this.goalHeight * 0.78;
+          hitY < this.goalHeight * 0.78 &&
+          !wasRecovering;
 
         if (isCatch) {
           this.owner = gk;
@@ -3775,11 +4054,19 @@ export class StreetFootballEngine {
           this.spawnParticles(this.bx, this.by, this.bz, 9, _whiteColor, 3.6, 0.36);
           this.fireCommentary('save', gk.name, 'Clean catch under pressure!');
         } else {
-          // Lateral parry toward sidelines instead of straight back to the striker
-          const outSign = Math.abs(hitZ - gk.z) > 0.08 ? Math.sign(hitZ - gk.z) : (hitZ >= 0 ? 1 : -1);
-          this.bvx = attackDir * (3.8 + ballSpeed * 0.22);
-          this.bvz = outSign * (5.2 + Math.random() * 1.4);
-          this.bvy = 1.6 + diveHeight * 1.3;
+          // Physical parry deflection guided by shot power, height & angle away from danger
+          const defl = computeSaveDeflection(_gkDeflectOut, {
+            attackDir,
+            hitZ,
+            keeperZ: gk.z,
+            diveHeight,
+            ballSpeed,
+            latRatio,
+            isPointBlank,
+          });
+          this.bvx = defl.vx;
+          this.bvz = defl.vz;
+          this.bvy = defl.vy;
           this.bSpinY *= 0.25;
           this.kickLockout = 0.24;
           this.interceptIgnorePlayer = gk;
@@ -3789,7 +4076,7 @@ export class StreetFootballEngine {
           this.activeShotId = 0;
           soundEngine.save();
           this.spawnParticles(this.bx, this.by, this.bz, 11, _whiteColor, 4.8, 0.42);
-          this.fireCommentary('save', gk.name, 'Acrobatic fingertip stop!');
+          this.fireCommentary('save', gk.name, diveType === 'block_stand' ? 'Crucial close-range block!' : 'Acrobatic fingertip stop!');
         }
         return true;
       }
@@ -3800,6 +4087,7 @@ export class StreetFootballEngine {
         gk.diveTimer = gk.diveDuration;
         gk.diveDir = diveDir;
         gk.diveHeight = diveHeight;
+        gk.gkDiveType = diveType;
         gk.vz = THREE.MathUtils.clamp((hitZ - gk.z) * 2.8, -4.5, 4.5);
       }
     }
@@ -4116,6 +4404,14 @@ export class StreetFootballEngine {
       _animInput.isPressing = isControlled && activePressHeld;
       _animInput.isDefending = isDefending;
       _animInput.skillTimer = p.skillTimer;
+      _animInput.shieldIntensity = hasBall ? p.shieldIntensity : 0;
+      _animInput.contactTimer = p.contactTimer;
+      _animInput.contactSide = p.contactSide;
+      _animInput.balance = p.balance;
+      _animInput.isKeeper = p.role === 'keeper';
+      _animInput.gkRecoveryTimer = p.gkRecoveryTimer;
+      _animInput.gkRecoveryDuration = p.gkRecoveryDuration;
+      _animInput.gkDiveType = p.gkDiveType;
 
       if (p.rig.root.visible && !(this.phase === 'goal' && p.team === this.goalTeam)) {
         computeLocomotionPose(_animPoseOut, _animInput);
@@ -4206,6 +4502,20 @@ export class StreetFootballEngine {
   private updateCamera(dt: number) {
     const controlled = this.localVersus.enabled ? undefined : this.players[this.controlledIdx];
     const camSettings = this.localVersus.enabled ? _localVersusCameraSettings : this.cameraSettings;
+
+    // Smoothly align Third-Person Follow yaw to the horizontal attacking-goal sightline
+    // (never driven directly by joystick or player facing flips — zero feedback loop)
+    let followYaw = Number.NaN;
+    if (!this.localVersus.enabled && camSettings.mode === 'follow' && controlled) {
+      const attackYaw = Math.PI / 2;
+      const goalDx = this.halfW - controlled.x;
+      const goalDz = -controlled.z;
+      const goalYaw = Math.hypot(goalDx, goalDz) > 0.5 ? Math.atan2(goalDx, goalDz) : attackYaw;
+      const clampedGoalYaw = attackYaw + THREE.MathUtils.clamp(wrapAngleDelta(attackYaw, goalYaw), -0.28, 0.28);
+      this.cameraFollowYaw += wrapAngleDelta(this.cameraFollowYaw, clampedGoalYaw) * (1 - Math.exp(-1.6 * dt));
+      followYaw = this.cameraFollowYaw;
+    }
+
     updateCameraTarget(
       this.cameraTarget,
       camSettings,
@@ -4219,27 +4529,42 @@ export class StreetFootballEngine {
       controlled?.x ?? Number.NaN,
       controlled?.z ?? Number.NaN,
       this.players,
+      followYaw,
     );
 
     const sx = (Math.random() - 0.5) * this.shakeIntensity;
     const sy = (Math.random() - 0.5) * this.shakeIntensity;
-    const smoothing = this.cameraSettings.smoothing;
+    const smoothing = camSettings.smoothing;
     const target = this.cameraTarget;
 
     this.camera.position.x = dampCameraValue(this.camera.position.x, target.x, smoothing, dt) + sx;
     this.camera.position.y = dampCameraValue(this.camera.position.y, target.y, smoothing, dt) + sy;
     this.camera.position.z = dampCameraValue(this.camera.position.z, target.z, smoothing, dt);
 
-    _v3.set(
-      dampCameraValue(_v3.x, target.lookX, smoothing, dt),
-      dampCameraValue(_v3.y, target.lookY, smoothing, dt),
-      dampCameraValue(_v3.z, target.lookZ, smoothing, dt),
+    this.cameraLook.set(
+      dampCameraValue(this.cameraLook.x, target.lookX, smoothing, dt),
+      dampCameraValue(this.cameraLook.y, target.lookY, smoothing, dt),
+      dampCameraValue(this.cameraLook.z, target.lookZ, smoothing, dt),
     );
-    this.camera.lookAt(_v3);
+    const desiredFov = getTargetCameraFov(camSettings.mode, this.phase);
+    const nextFov = dampCameraValue(this.camera.fov, desiredFov, smoothing, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.01) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.camera.lookAt(this.cameraLook);
+  }
+
+  private syncArenaPresentation() {
+    if (!this.arena) return;
+    const showFull = this.phase !== 'playing';
+    if (this.arena.presentationGroup.visible !== showFull) {
+      this.arena.presentationGroup.visible = showFull;
+    }
   }
 
   private updateCrowd(dt: number, excited: boolean) {
-    if (!this.arena) return;
+    if (!this.arena || !this.arena.presentationGroup.visible) return;
     this.crowdAnimTimer += dt * (excited ? 9.5 : 2.1);
     this.crowdUpdateAccum += dt;
     const interval = excited
