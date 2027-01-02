@@ -18,6 +18,10 @@ import {
   loadCameraSettings as readCameraSettings,
   saveCameraSettings as writeCameraSettings,
 } from './cameraSettings.mjs';
+import {
+  DEFAULT_MATCH_DURATION_SEC,
+  normalizeMatchDuration,
+} from './specialShots.mjs';
 
 const KEYS = {
   profile: 'ecss_profile_v1',
@@ -26,7 +30,45 @@ const KEYS = {
   scout: 'ecss_scout_v1',
   tournament: 'ecss_tournament_v1',
   squadSelection: 'ecss_squad_selection_v1',
+  matchPrefs: 'ecss_match_prefs_v1',
 };
+
+export interface MatchPreferences {
+  matchDurationSec: number;
+  superShotsEnabled: boolean;
+}
+
+export const DEFAULT_MATCH_PREFERENCES: MatchPreferences = {
+  matchDurationSec: DEFAULT_MATCH_DURATION_SEC,
+  superShotsEnabled: true,
+};
+
+export function loadMatchPreferences(): MatchPreferences {
+  try {
+    const raw = localStorage.getItem(KEYS.matchPrefs);
+    if (!raw) return { ...DEFAULT_MATCH_PREFERENCES };
+    const parsed = JSON.parse(raw) as Partial<MatchPreferences>;
+    return {
+      matchDurationSec: normalizeMatchDuration(parsed.matchDurationSec, DEFAULT_MATCH_DURATION_SEC),
+      superShotsEnabled: typeof parsed.superShotsEnabled === 'boolean' ? parsed.superShotsEnabled : true,
+    };
+  } catch {
+    return { ...DEFAULT_MATCH_PREFERENCES };
+  }
+}
+
+export function saveMatchPreferences(prefs: MatchPreferences): MatchPreferences {
+  const normalized: MatchPreferences = {
+    matchDurationSec: normalizeMatchDuration(prefs.matchDurationSec, DEFAULT_MATCH_DURATION_SEC),
+    superShotsEnabled: Boolean(prefs.superShotsEnabled),
+  };
+  try {
+    localStorage.setItem(KEYS.matchPrefs, JSON.stringify(normalized));
+  } catch {
+    // ignore storage quota errors
+  }
+  return normalized;
+}
 
 export { DEFAULT_CAMERA_SETTINGS };
 

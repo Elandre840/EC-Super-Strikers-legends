@@ -27,7 +27,10 @@ export const CONTACT_COOLDOWN_SEC = 0.68;
  * Neutral, symmetric role-based physical strength multiplier.
  * Strictly identical for Home and Away teams and all input devices.
  */
-export function getPlayerStrength(role) {
+export function getPlayerStrength(role, strengthMultOverride) {
+  if (Number.isFinite(strengthMultOverride) && strengthMultOverride > 0) {
+    return clamp(strengthMultOverride, 0.88, 1.18);
+  }
   if (role === 'keeper') return 1.12;
   if (role === 'defender') return 1.06;
   if (role === 'striker') return 0.98;
@@ -46,15 +49,19 @@ export function stepBalanceAndContactTimers(player, dt, isSharpTurn = false, inC
     player.contactSide = 0;
   }
 
-  // Sharp turns while absorbing contact gently challenge stability
+  const agilityMult = Number.isFinite(player.attrAgilityMult) ? clamp(player.attrAgilityMult, 0.85, 1.18) : 1;
+  const balanceRecMult = Number.isFinite(player.attrBalanceRecMult) ? clamp(player.attrBalanceRecMult, 0.84, 1.22) : 1;
+
+  // Sharp turns while absorbing contact gently challenge stability (agile players hold poise better)
   if (inContact && isSharpTurn) {
-    const turnDip = 0.24 * dt;
+    const turnDip = (0.24 / agilityMult) * dt;
     player.balance = Math.max(BALANCE_MIN, player.balance - turnDip);
   }
 
   // Smooth exponential recovery toward full balance (never permanently stuck)
   const spdSq = player.vx * player.vx + player.vz * player.vz;
-  const recoveryLambda = player.contactTimer > 0 ? 1.8 : spdSq < 2.25 ? 4.4 : 3.2;
+  const baseLambda = player.contactTimer > 0 ? 1.8 : spdSq < 2.25 ? 4.4 : 3.2;
+  const recoveryLambda = baseLambda * balanceRecMult;
   player.balance = clamp(
     lerp(player.balance, 1.0, 1 - Math.exp(-recoveryLambda * dt)),
     BALANCE_MIN,
@@ -201,8 +208,8 @@ export function resolvePairCollision(out, a, b, dt, ownerId) {
   const aCarryBonus = a.id === ownerId ? 1.0 + a.shieldIntensity * 0.24 : 1.0;
   const bCarryBonus = b.id === ownerId ? 1.0 + b.shieldIntensity * 0.24 : 1.0;
 
-  const massA = aGkAnchor ? 10.0 : getPlayerStrength(a.role) * aCarryBonus;
-  const massB = bGkAnchor ? 10.0 : getPlayerStrength(b.role) * bCarryBonus;
+  const massA = aGkAnchor ? 10.0 : getPlayerStrength(a.role, a.attrStrengthMult) * aCarryBonus;
+  const massB = bGkAnchor ? 10.0 : getPlayerStrength(b.role, b.attrStrengthMult) * bCarryBonus;
   const invA = 1 / massA;
   const invB = 1 / massB;
   const invSum = invA + invB;
@@ -242,8 +249,10 @@ export function resolvePairCollision(out, a, b, dt, ownerId) {
 
     // Opposing team contact causes recoverable balance loss proportional to momentum & frame-rate safe clamp
     if (a.team !== b.team && impactSeverity > 0.14) {
-      const aDip = Math.min(0.26, impactSeverity * shareA * 0.46 * (isHeadOn ? 1.15 : 0.85));
-      const bDip = Math.min(0.26, impactSeverity * shareB * 0.46 * (isHeadOn ? 1.15 : 0.85));
+      const aDipScale = Number.isFinite(a.attrBalanceDipScale) ? clamp(a.attrBalanceDipScale, 0.80, 1.20) : 1;
+      const bDipScale = Number.isFinite(b.attrBalanceDipScale) ? clamp(b.attrBalanceDipScale, 0.80, 1.20) : 1;
+      const aDip = Math.min(0.28, impactSeverity * shareA * 0.46 * (isHeadOn ? 1.15 : 0.85) * aDipScale);
+      const bDip = Math.min(0.28, impactSeverity * shareB * 0.46 * (isHeadOn ? 1.15 : 0.85) * bDipScale);
       if (!aGkAnchor) a.balance = Math.max(BALANCE_MIN, a.balance - aDip);
       if (!bGkAnchor) b.balance = Math.max(BALANCE_MIN, b.balance - bDip);
     }
@@ -313,8 +322,8 @@ export function evaluateShoulderChallenge(
   // Require meaningful engagement (side-by-side contact or active closing momentum)
   if (closingSpeed < 0.75 && contactType !== 'side') return out;
 
-  const cStr = getPlayerStrength(carrier.role);
-  const dStr = getPlayerStrength(challenger.role);
+  const cStr = getPlayerStrength(carrier.role, carrier.attrStrengthMult);
+  const dStr = getPlayerStrength(challenger.role, challenger.attrStrengthMult);
   const cSpeed = Math.hypot(carrier.vx, carrier.vz);
   const dSpeed = Math.hypot(challenger.vx, challenger.vz);
 

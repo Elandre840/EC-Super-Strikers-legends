@@ -13,38 +13,52 @@ export function createPitchTextures(
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Mowed emerald stripes (Street Cage is slightly richer, deeper turf-asphalt hybrid)
-  const stripes = 12;
+  // Natural mowed grass stripes (olive-emerald turf for clear ball contrast; Street Cage darker rich turf)
+  const stripes = 14;
   const sw = w / stripes;
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = isStreetCage
-      ? i % 2 === 0 ? '#185435' : '#14472d'
-      : i % 2 === 0 ? '#1d683b' : '#175931';
+      ? i % 2 === 0 ? '#1b5835' : '#164b2d'
+      : i % 2 === 0 ? '#246d3d' : '#1e5f34';
     ctx.fillRect(i * sw, 0, sw + 1, h);
   }
 
+  // Very subtle cross-mowing bands for broadcast pitch depth
+  const crossBands = 8;
+  const bh = h / crossBands;
+  for (let j = 0; j < crossBands; j++) {
+    if (j % 2 === 0) {
+      ctx.fillStyle = 'rgba(255, 250, 220, 0.024)';
+      ctx.fillRect(0, j * bh, w, bh);
+    } else {
+      ctx.fillStyle = 'rgba(0, 18, 8, 0.028)';
+      ctx.fillRect(0, j * bh, w, bh);
+    }
+  }
+
   // Subtle organic turf grain noise
-  for (let i = 0; i < 16000; i++) {
+  for (let i = 0; i < 18000; i++) {
     const x = Math.random() * w;
     const y = Math.random() * h;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.045)';
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,252,235,0.032)' : 'rgba(8,22,12,0.044)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle worn center & box sheen
-  const wear = ctx.createRadialGradient(w * 0.5, h * 0.5, 20, w * 0.5, h * 0.5, 190);
-  wear.addColorStop(0, 'rgba(65, 58, 36, 0.22)');
+  // Subtle worn center & goal-mouth turf texture
+  const wear = ctx.createRadialGradient(w * 0.5, h * 0.5, 22, w * 0.5, h * 0.5, 195);
+  wear.addColorStop(0, 'rgba(72, 62, 36, 0.16)');
   wear.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = wear;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle floodlight amber warmth wash in center
+  // Pitch boundary & markings
   const padX = 48;
   const padY = 44;
   const pw = w - padX * 2;
   const ph = h - padY * 2;
 
-  ctx.strokeStyle = isStreetCage ? 'rgba(242, 183, 44, 0.88)' : 'rgba(245, 245, 240, 0.88)';
+  const lineColor = isStreetCage ? 'rgba(242, 183, 44, 0.90)' : 'rgba(248, 248, 242, 0.92)';
+  ctx.strokeStyle = lineColor;
   ctx.lineWidth = 6;
   ctx.strokeRect(padX, padY, pw, ph);
 
@@ -59,7 +73,7 @@ export function createPitchTextures(
   ctx.arc(w / 2, h / 2, 74, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = isStreetCage ? '#f2b72c' : '#f5f5f0';
+  ctx.fillStyle = isStreetCage ? '#f2b72c' : '#f8f8f2';
   ctx.beginPath();
   ctx.arc(w / 2, h / 2, 7, 0, Math.PI * 2);
   ctx.fill();
@@ -69,6 +83,22 @@ export function createPitchTextures(
   const boxH = 264;
   ctx.strokeRect(padX, h / 2 - boxH / 2, boxW, boxH);
   ctx.strokeRect(w - padX - boxW, h / 2 - boxH / 2, boxW, boxH);
+
+  // Inner 6-yard goal areas (improved goal-area readability)
+  const gBoxW = 54;
+  const gBoxH = 128;
+  ctx.fillStyle = isStreetCage ? 'rgba(242, 183, 44, 0.04)' : 'rgba(255, 255, 248, 0.045)';
+  ctx.fillRect(padX, h / 2 - gBoxH / 2, gBoxW, gBoxH);
+  ctx.fillRect(w - padX - gBoxW, h / 2 - gBoxH / 2, gBoxW, gBoxH);
+  ctx.strokeRect(padX, h / 2 - gBoxH / 2, gBoxW, gBoxH);
+  ctx.strokeRect(w - padX - gBoxW, h / 2 - gBoxH / 2, gBoxW, gBoxH);
+
+  // Penalty spots
+  ctx.fillStyle = isStreetCage ? '#f2b72c' : '#f8f8f2';
+  ctx.beginPath();
+  ctx.arc(padX + 104, h / 2, 5, 0, Math.PI * 2);
+  ctx.arc(w - padX - 104, h / 2, 5, 0, Math.PI * 2);
+  ctx.fill();
 
   // Penalty arcs
   ctx.beginPath();

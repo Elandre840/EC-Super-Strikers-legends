@@ -2,17 +2,27 @@ import React, { useEffect, useRef } from 'react';
 
 interface TouchControlsProps {
   hasBall: boolean;
+  isReceivingPass?: boolean;
   forceVisible?: boolean;
   accent?: 'gold' | 'cyan';
   onMoveChange: (mx: number, mz: number) => void;
   onShootHold: (held: boolean) => void;
   onPass: () => void;
+  onPassHold?: (held: boolean) => void;
+  onThrough?: () => void;
+  onThroughHold?: (held: boolean) => void;
+  onLobPass?: () => void;
+  onLobPassHold?: (held: boolean) => void;
+  onLobThrough?: () => void;
+  onLobHold?: (held: boolean) => void;
   onSwitch: () => void;
   onSkill: () => void;
   onSprint: (held: boolean) => void;
   onPressHold: (held: boolean) => void;
   onTackle: () => void;
   onSlide: () => void;
+  superShotReady?: boolean;
+  onSuperShot?: () => void;
 }
 
 function haptic(ms = 14) {
@@ -27,47 +37,95 @@ function haptic(ms = 14) {
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   hasBall,
+  isReceivingPass = false,
   forceVisible = false,
   accent = 'gold',
   onMoveChange,
   onShootHold,
   onPass,
+  onPassHold,
+  onThrough,
+  onThroughHold,
+  onLobPass,
+  onLobPassHold,
+  onLobThrough,
+  onLobHold,
   onSwitch,
   onSkill,
   onSprint,
   onPressHold,
   onTackle,
   onSlide,
+  superShotReady = false,
+  onSuperShot,
 }) => {
   const padRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<number | null>(null);
   const shootHoldRef = useRef(onShootHold);
+  const passHoldRef = useRef(onPassHold);
+  const throughHoldRef = useRef(onThroughHold);
+  const lobPassHoldRef = useRef(onLobPassHold);
   const pressHoldRef = useRef(onPressHold);
   const sprintRef = useRef(onSprint);
+  const lobHoldRef = useRef(onLobHold);
+  const lobHeldRef = useRef(false);
+  const passActiveModeRef = useRef<'pass' | 'lobPass' | null>(null);
+
+  const inAttackContext = hasBall || isReceivingPass;
 
   useEffect(() => {
     shootHoldRef.current = onShootHold;
+    passHoldRef.current = onPassHold;
+    throughHoldRef.current = onThroughHold;
+    lobPassHoldRef.current = onLobPassHold;
     pressHoldRef.current = onPressHold;
     sprintRef.current = onSprint;
-  }, [onShootHold, onPressHold, onSprint]);
+    lobHoldRef.current = onLobHold;
+  }, [onShootHold, onPassHold, onThroughHold, onLobPassHold, onPressHold, onSprint, onLobHold]);
 
-  // Clear opposite-phase held buttons only when possession changes so nothing sticks
+  // Clear opposite-phase held buttons only when attacking/defending context changes so nothing sticks
   useEffect(() => {
-    if (hasBall) {
+    if (inAttackContext) {
       pressHoldRef.current(false);
     } else {
       shootHoldRef.current(false);
+      passHoldRef.current?.(false);
+      throughHoldRef.current?.(false);
+      lobPassHoldRef.current?.(false);
+      passActiveModeRef.current = null;
+      lobHeldRef.current = false;
+      lobHoldRef.current?.(false);
     }
-  }, [hasBall]);
+  }, [inAttackContext]);
 
   useEffect(() => {
     return () => {
       shootHoldRef.current(false);
+      passHoldRef.current?.(false);
+      throughHoldRef.current?.(false);
+      lobPassHoldRef.current?.(false);
       pressHoldRef.current(false);
       sprintRef.current(false);
+      passActiveModeRef.current = null;
+      lobHeldRef.current = false;
+      lobHoldRef.current?.(false);
     };
   }, []);
+
+  const setLobHeld = (held: boolean) => {
+    lobHeldRef.current = held;
+    onLobHold?.(held);
+  };
+
+  const releasePassBtn = () => {
+    if (passActiveModeRef.current === 'lobPass') {
+      onLobPassHold?.(false);
+    } else if (passActiveModeRef.current === 'pass') {
+      onPassHold?.(false);
+    }
+    passActiveModeRef.current = null;
+  };
 
   const handlePadMove = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -139,10 +197,81 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       </div>
 
       {/* Right Thumb Action Buttons */}
-      <div className="pointer-events-auto flex flex-col items-end gap-3">
-        {hasBall ? (
+      <div className="pointer-events-auto flex flex-col items-end gap-2.5">
+        {inAttackContext ? (
           <>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Hold for lob modifier"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(10);
+                  setLobHeld(true);
+                }}
+                onPointerUp={() => setLobHeld(false)}
+                onPointerCancel={() => setLobHeld(false)}
+                onPointerLeave={() => setLobHeld(false)}
+                className="w-12 h-12 rounded-full bg-[#0f766e]/80 active:bg-[#14b8a6] border border-white/35 text-white font-display font-bold text-[10px] tracking-wider cursor-pointer touch-none"
+              >
+                LOB
+              </button>
+              <button
+                type="button"
+                aria-label="Hold for through ball"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(14);
+                  if (onThroughHold) {
+                    onThroughHold(true);
+                  } else if (lobHeldRef.current && onLobThrough) {
+                    onLobThrough();
+                  } else {
+                    onThrough?.();
+                  }
+                }}
+                onPointerUp={() => onThroughHold?.(false)}
+                onPointerCancel={() => onThroughHold?.(false)}
+                onPointerLeave={() => onThroughHold?.(false)}
+                className="w-12 h-12 rounded-full bg-[#7c3aed]/85 active:bg-[#8b5cf6] border border-white/35 text-white font-display font-bold text-[10px] tracking-wider cursor-pointer touch-none"
+              >
+                THRU
+              </button>
+              <button
+                type="button"
+                aria-label="Hold for cross or lob pass"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  haptic(14);
+                  if (onLobPassHold) {
+                    onLobPassHold(true);
+                  } else {
+                    onLobPass?.();
+                  }
+                }}
+                onPointerUp={() => onLobPassHold?.(false)}
+                onPointerCancel={() => onLobPassHold?.(false)}
+                onPointerLeave={() => onLobPassHold?.(false)}
+                className="w-12 h-12 rounded-full bg-[#0369a1]/85 active:bg-[#0284c7] border border-white/35 text-white font-display font-bold text-[10px] tracking-wider cursor-pointer touch-none"
+              >
+                CROSS
+              </button>
+            </div>
             <div className="flex items-center gap-3">
+              {superShotReady && onSuperShot && (
+                <button
+                  type="button"
+                  aria-label="Fire Super Striker Shot"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    haptic(30);
+                    onSuperShot();
+                  }}
+                  className="w-14 h-14 rounded-full bg-gradient-to-br from-[#ff6a00] to-[#dc2626] active:brightness-110 border-2 border-[#ffd60a] text-white font-display font-extrabold text-[10px] tracking-wider shadow-lg cursor-pointer touch-none"
+                >
+                  SUPER
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Sprint"
@@ -174,12 +303,25 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                aria-label="Pass ball"
+                aria-label="Hold to charge pass"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   haptic(14);
-                  onPass();
+                  if (lobHeldRef.current && onLobPassHold) {
+                    passActiveModeRef.current = 'lobPass';
+                    onLobPassHold(true);
+                  } else if (onPassHold) {
+                    passActiveModeRef.current = 'pass';
+                    onPassHold(true);
+                  } else if (lobHeldRef.current && onLobPass) {
+                    onLobPass();
+                  } else {
+                    onPass();
+                  }
                 }}
+                onPointerUp={releasePassBtn}
+                onPointerCancel={releasePassBtn}
+                onPointerLeave={releasePassBtn}
                 className="w-16 h-16 rounded-full bg-[#1a202c]/85 active:bg-white/30 border-2 border-white/40 text-white font-display font-bold text-sm tracking-wide cursor-pointer touch-none"
               >
                 PASS

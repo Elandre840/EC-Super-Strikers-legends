@@ -19,6 +19,20 @@ export interface CameraSettings {
 }
 export type Position = 'ST' | 'CAM' | 'LW' | 'CM' | 'RB';
 export type PlayStyle = 'Speed Finisher' | 'Street Trickster' | 'Clinical Striker' | 'Box-to-Box';
+export type PlayingArchetype = 'SPEEDSTER' | 'PLAYMAKER' | 'FINISHER' | 'BALL_WINNER' | 'ALL_ROUNDER';
+
+export interface PlayerAttributes {
+  pace: number;
+  acceleration: number;
+  agility: number;
+  ballControl: number;
+  passing: number;
+  shooting: number;
+  strength: number;
+  balance: number;
+  stamina: number;
+  tacticalAwareness: number;
+}
 
 export interface PlayerProfile {
   name: string;
@@ -34,6 +48,7 @@ export interface PlayerProfile {
   hometown: string;
   province: string;
   favoriteClubId: string;
+  attributes?: Partial<PlayerAttributes>;
 }
 
 export type RosterPosition = 'GK' | 'DF' | 'MF' | 'ST';
@@ -53,6 +68,7 @@ export interface RosterPlayer {
   bootColor: string;
   source: 'built-in' | 'custom';
   isDefaultHero?: boolean;
+  attributes?: Partial<PlayerAttributes>;
 }
 
 export interface SquadSelectionState {
@@ -177,8 +193,20 @@ export interface LiveHUDState {
   isLocalVersus?: boolean;
   touchHasBall?: boolean;
   touchTeam?: 'home' | 'away';
+  isReceivingPass?: boolean;
+  touchIsReceiving?: boolean;
+  chargeAction?: string;
+  chargeValue?: number;
+  awayChargeAction?: string;
+  awayChargeValue?: number;
   awayStamina?: number;
   awayShotCharge?: number;
+  superShotsEnabled?: boolean;
+  homeSuperEnergy?: number;
+  awaySuperEnergy?: number;
+  homeSuperReady?: boolean;
+  awaySuperReady?: boolean;
+  superShotActive?: boolean;
 }
 
 export interface PerformanceDiagnosticsSnapshot {

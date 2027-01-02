@@ -3,16 +3,16 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 /** Base save probability for the defending goalkeeper. */
 export function getGoalkeeperBaseSaveProbability(difficulty, keeperTeam, isLocalVersus = false) {
-  if (isLocalVersus) return 0.52;
-  if (keeperTeam === 'home') return 0.54;
-  if (difficulty === 'rookie') return 0.38;
-  if (difficulty === 'legend') return 0.66;
-  return 0.50;
+  if (isLocalVersus) return 0.48;
+  if (keeperTeam === 'home') return 0.49;
+  if (difficulty === 'rookie') return 0.36;
+  if (difficulty === 'legend') return 0.60;
+  return 0.48;
 }
 
-/** Keep the final save chance inside the engine's established bounds. */
+/** Keep the final save chance inside realistic bounds (hard corner rockets can truly beat keepers). */
 export function clampGoalkeeperSaveProbability(probability) {
-  return Math.max(0.12, Math.min(0.90, probability));
+  return Math.max(0.06, Math.min(0.86, probability));
 }
 
 /** Shared save chance calculation used by the live engine and regression suite. */
@@ -29,7 +29,7 @@ export function calculateGoalkeeperSaveProbability({
 }) {
   const baseProb = getGoalkeeperBaseSaveProbability(difficulty, keeperTeam, isLocalVersus);
   const speedAdjustment = ballSpeed > 15
-    ? -Math.max(0, Math.min(1, (ballSpeed - 15) / 19)) * 0.16
+    ? -Math.max(0, Math.min(1, (ballSpeed - 15) / 19)) * 0.20
     : Math.max(0, Math.min(1, (15 - ballSpeed) / 10)) * 0.08;
   const pointBlankAdjustment = isPointBlank ? -0.18 : 0;
   // Subtle reaction-time bonus on long-range efforts vs slight squeeze on close shots
@@ -38,18 +38,17 @@ export function calculateGoalkeeperSaveProbability({
     : shotDistance < 7
       ? -Math.min(0.05, ((7 - shotDistance) / 5) * 0.05)
       : 0;
-  // Mid-recovery keepers can still attempt rebounds but with slightly reduced readiness
-  const recoveryAdjustment = isRecovering ? -0.12 : 0;
+  // Mid-recovery keepers can still attempt rebounds but with reduced readiness
+  const recoveryAdjustment = isRecovering ? -0.14 : 0;
 
   return clampGoalkeeperSaveProbability(
     baseProb
-      - latRatio * 0.24
-      - heightRatio * 0.10
+      - latRatio * 0.44
+      - heightRatio * 0.18
       + speedAdjustment
       + pointBlankAdjustment
       + distanceAdjustment
-      + recoveryAdjustment
-      + 0.04,
+      + recoveryAdjustment,
   );
 }
 
@@ -89,12 +88,12 @@ export function computeGoalkeeperPositionTarget(out, {
 
   // Difficulty tunes positioning sharpness (strictly symmetric in Local Versus)
   const tightness = isLocalVersus
-    ? 0.94
+    ? 0.88
     : difficulty === 'legend'
-      ? 1.0
+      ? 0.96
       : difficulty === 'rookie'
-        ? 0.85
-        : 0.94;
+        ? 0.78
+        : 0.88;
 
   // Depth off the goal line: cautious 1v1 angle narrowing only when threat is inside the lane
   const threatRange = isBigPitch ? 13.0 : 10.5;

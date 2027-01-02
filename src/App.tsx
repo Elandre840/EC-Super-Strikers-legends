@@ -42,12 +42,18 @@ import {
   normalizeLocalVersusConfig,
 } from './game/localVersus.mjs';
 import {
+  MATCH_DURATION_PRESETS,
+  formatMatchDurationLabel,
+} from './game/specialShots.mjs';
+import {
   DEFAULT_SQUAD_ROSTER,
   findRosterPlayer,
   getActiveSquadPlayers,
   normalizeSquadIds,
 } from './data/roster';
 import {
+  MatchPreferences,
+  loadMatchPreferences,
   loadProfile,
   loadCameraSettings,
   loadScoutReport,
@@ -55,6 +61,7 @@ import {
   loadStats,
   loadTournament,
   loadWorld,
+  saveMatchPreferences,
   saveProfile,
   saveCameraSettings,
   saveScoutReport,
@@ -113,6 +120,7 @@ export default function App() {
   const [tournament, setTournament] = useState<TournamentState | null>(() => loadTournament());
   const [squadSelection, setSquadSelection] = useState<SquadSelectionState>(() => loadSquadSelection());
   const [cameraSettings, setCameraSettingsState] = useState<CameraSettings>(() => loadCameraSettings());
+  const [matchPrefs, setMatchPrefs] = useState<MatchPreferences>(() => loadMatchPreferences());
   const [performanceDiagnosticsEnabled, setPerformanceDiagnosticsEnabled] = useState(false);
   const [performanceSnapshot, setPerformanceSnapshot] = useState<PerformanceDiagnosticsSnapshot | null>(null);
   const [squadModalOpen, setSquadModalOpen] = useState(false);
@@ -373,6 +381,8 @@ export default function App() {
         world,
         selectedSquad: activeSquadPlayers,
         selectedHeroId: activeHeroPlayer.id,
+        matchDurationSec: matchPrefs.matchDurationSec,
+        superShotsEnabled: matchPrefs.superShotsEnabled,
       },
       {
         onHUDUpdate: (nextHud) => setHud(nextHud),
@@ -401,6 +411,11 @@ export default function App() {
     const next = saveCameraSettings({ ...cameraSettings, [key]: value });
     setCameraSettingsState(next);
     engineRef.current?.setCameraSettings(next);
+  };
+
+  const handleMatchPrefsChange = <K extends keyof MatchPreferences,>(key: K, value: MatchPreferences[K]) => {
+    const next = saveMatchPreferences({ ...matchPrefs, [key]: value });
+    setMatchPrefs(next);
   };
 
   const handlePerformanceDiagnosticsChange = (enabled: boolean) => {
@@ -471,6 +486,8 @@ export default function App() {
       selectedSquad: activeSquadPlayers,
       selectedHeroId: activeHeroPlayer.id,
       localVersus: DEFAULT_LOCAL_VERSUS_CONFIG,
+      matchDurationSec: matchPrefs.matchDurationSec,
+      superShotsEnabled: matchPrefs.superShotsEnabled,
     });
   };
 
@@ -524,6 +541,8 @@ export default function App() {
       selectedSquad: getActiveSquadPlayers(roster, squadSelection, lvTeamSize),
       selectedHeroId: activeHeroPlayer.id,
       localVersus: normalized,
+      matchDurationSec: matchPrefs.matchDurationSec,
+      superShotsEnabled: matchPrefs.superShotsEnabled,
     });
   };
 
@@ -773,6 +792,37 @@ export default function App() {
                           }`}
                         >
                           Commentary: {commentaryEnabled ? profile.commentaryLang : 'Off'}
+                        </button>
+                      </div>
+
+                      {/* Match Duration & Super Striker Shots setup row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10 text-xs">
+                        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#090b0f]" role="group" aria-label="Match duration">
+                          {MATCH_DURATION_PRESETS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() => handleMatchPrefsChange('matchDurationSec', sec)}
+                              className={`px-2 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                                matchPrefs.matchDurationSec === sec
+                                  ? 'bg-[#f2b72c] text-[#090b0f]'
+                                  : 'text-[#a8adba] hover:text-white'
+                              }`}
+                            >
+                              {formatMatchDurationLabel(sec)}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleMatchPrefsChange('superShotsEnabled', !matchPrefs.superShotsEnabled)}
+                          className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] tracking-wide cursor-pointer whitespace-nowrap transition-colors ${
+                            matchPrefs.superShotsEnabled
+                              ? 'bg-[#ff6a00]/20 border-[#ff6a00]/70 text-[#ffd60a]'
+                              : 'bg-[#090b0f] border-white/15 text-[#707787]'
+                          }`}
+                        >
+                          Super Striker: {matchPrefs.superShotsEnabled ? 'ON' : 'OFF'}
                         </button>
                       </div>
                     </div>
@@ -1181,6 +1231,37 @@ export default function App() {
                   </label>
                 </div>
 
+                {/* Shared Match Duration & Super Striker Shots toggle in Local Versus */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#090b0f] border border-white/10" role="group" aria-label="Local Versus match duration">
+                    {MATCH_DURATION_PRESETS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => handleMatchPrefsChange('matchDurationSec', sec)}
+                        className={`px-2 py-1 rounded-md font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                          matchPrefs.matchDurationSec === sec
+                            ? 'bg-[#f2b72c] text-[#090b0f]'
+                            : 'text-[#a8adba] hover:text-white'
+                        }`}
+                      >
+                        {formatMatchDurationLabel(sec)}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleMatchPrefsChange('superShotsEnabled', !matchPrefs.superShotsEnabled)}
+                    className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] tracking-wide cursor-pointer whitespace-nowrap transition-colors ${
+                      matchPrefs.superShotsEnabled
+                        ? 'bg-[#ff6a00]/20 border-[#ff6a00]/70 text-[#ffd60a]'
+                        : 'bg-[#090b0f] border-white/15 text-[#707787]'
+                    }`}
+                  >
+                    Super Striker: {matchPrefs.superShotsEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Home Team Card (Gold / P1) */}
                   <div className="rounded-xl bg-[#0e121a] border border-[#f2b72c]/45 p-3.5 space-y-3">
@@ -1276,7 +1357,7 @@ export default function App() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#a8adba] rounded-lg bg-[#090b0f]/70 border border-white/10 px-3 py-2">
                   <span>
-                    <strong className="text-white">Xbox:</strong> Stick · A Pass · B/X Shoot/Tackle · LT Press · RT Run · Y Skill
+                    <strong className="text-white">Xbox Classic (FC 26):</strong> LS Move · RS Skill/Dir Switch · A Pass/Contain · B Shoot/Tackle (B+B Fast) · X Cross/Slide · Y Through/GK Rush · LB Run/Switch · RB Ctrl Sprint/2nd Press · LT Shield/Jockey · RT Sprint · RB+A Driven · LB+A Pass+Go · LB+Y Lob Thru · LB+B Chip · RB+B Finesse · LB+RB+B Power / Super (at 100%)
                   </span>
                   <button
                     type="button"
@@ -1286,7 +1367,7 @@ export default function App() {
                     Swap Controls
                   </button>
                   <span className="w-full text-[#8b92a3]">
-                    <strong className="text-white">Touch:</strong> On-screen pad &nbsp;·&nbsp; <strong className="text-white">Keyboard:</strong> WASD/Arrows · J Pass/Switch · Space Shoot/Tackle · X Slide · F Press · Shift Run · L Skill
+                    <strong className="text-white">Touch:</strong> Hold PASS/THRU/CROSS/SHOOT to charge · Double-tap SHOOT Fast · SUPER at 100% &nbsp;·&nbsp; <strong className="text-white">Keyboard:</strong> WASD/Arrows · J/Z/E Pass · U Thru · I Cross · Space/K Shoot (x2 Fast) · V Super · Tab Lob/Switch · X Slide · F Shield/Jockey · Shift Sprint · L Skill
                   </span>
                 </div>
 
@@ -1410,6 +1491,60 @@ export default function App() {
             </div>
           </div>
 
+          {/* Super Striker Energy Meters (compact, zero backdrop-blur, mobile-friendly) */}
+          {hud.superShotsEnabled !== false &&
+            hud.phase !== 'attract' &&
+            hud.phase !== 'fulltime' && (
+            <div className="pointer-events-none flex items-center justify-center gap-3 px-4 mt-1.5">
+              <div
+                className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
+                  hud.homeSuperReady ? 'border-[#ffd60a]' : 'border-[#f2b72c]/35'
+                }`}
+              >
+                <span className="font-display font-bold text-[10px] tracking-wider text-[#f2b72c] uppercase">
+                  {hud.isLocalVersus ? 'P1' : 'SUPER'}
+                </span>
+                <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      hud.homeSuperReady
+                        ? 'bg-gradient-to-r from-[#ff6a00] to-[#ffd60a]'
+                        : 'bg-[#f2b72c]'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(0, hud.homeSuperEnergy ?? 0))}%` }}
+                  />
+                </div>
+                <span className="font-mono-num text-[10px] font-bold text-[#ffe08a] min-w-[28px] text-right">
+                  {hud.homeSuperReady ? 'FULL' : `${hud.homeSuperEnergy ?? 0}%`}
+                </span>
+              </div>
+              {hud.isLocalVersus && (
+                <div
+                  className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
+                    hud.awaySuperReady ? 'border-[#ffd60a]' : 'border-[#38bdf8]/35'
+                  }`}
+                >
+                  <span className="font-display font-bold text-[10px] tracking-wider text-[#38bdf8] uppercase">
+                    P2
+                  </span>
+                  <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        hud.awaySuperReady
+                          ? 'bg-gradient-to-r from-[#38bdf8] to-[#ffd60a]'
+                          : 'bg-[#38bdf8]'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, hud.awaySuperEnergy ?? 0))}%` }}
+                    />
+                  </div>
+                  <span className="font-mono-num text-[10px] font-bold text-[#bae6fd] min-w-[28px] text-right">
+                    {hud.awaySuperReady ? 'FULL' : `${hud.awaySuperEnergy ?? 0}%`}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Center Goal Celebration Banner */}
           {hud.phase === 'goal' && (
             <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center animate-goal-banner">
@@ -1504,12 +1639,20 @@ export default function App() {
                 </div>
               )}
               <div className="h-4 w-px bg-white/12" />
-              <div className="flex items-center gap-4 text-[#a8adba]">
+              <div className="flex items-center gap-3.5 text-[#a8adba]">
                 <span><strong className="text-white">WASD</strong> Move</span>
-                <span><strong className="text-white">Space</strong> {hud.hasBall ? 'Shoot (Hold)' : 'Tackle'}</span>
-                <span><strong className="text-white">J</strong> {hud.hasBall ? 'Pass' : 'Switch'}</span>
-                {hud.hasBall ? (
-                  <span><strong className="text-white">L</strong> Skill</span>
+                <span><strong className="text-white">Space</strong> {hud.hasBall || hud.isReceivingPass ? 'Shoot' : 'Tackle'}</span>
+                <span><strong className="text-white">J</strong> {hud.hasBall || hud.isReceivingPass ? 'Pass' : 'Switch'}</span>
+                {hud.hasBall || hud.isReceivingPass ? (
+                  <>
+                    <span><strong className="text-white">U</strong> Thru</span>
+                    <span><strong className="text-white">I</strong> Cross</span>
+                    <span><strong className="text-white">Tab</strong> Lob</span>
+                    <span><strong className="text-white">L</strong> Skill</span>
+                    {hud.homeSuperReady && (
+                      <span className="text-[#ffd60a] font-bold"><strong className="text-[#ff6a00]">V</strong> SUPER</span>
+                    )}
+                  </>
                 ) : (
                   <>
                     <span><strong className="text-white">X</strong> Slide</span>
@@ -1529,6 +1672,40 @@ export default function App() {
             </div>
           </div>
 
+          {/* Lightweight Action Power Indicator (zero backdrop-blur, shown only while charging) */}
+          {!hud.paused &&
+            hud.phase === 'playing' &&
+            ((hud.chargeValue ?? 0) > 0.01 || (hud.awayChargeValue ?? 0) > 0.01) && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-16 z-30 flex items-center justify-center gap-2.5 px-4">
+              {(hud.chargeValue ?? 0) > 0.01 && (
+                <div className="flex items-center gap-2 rounded-full bg-[#090b0f]/90 border border-[#f2b72c]/50 px-3 py-1 shadow-md">
+                  <span className="font-display font-bold text-[10px] tracking-wider text-[#f2b72c] uppercase min-w-[44px]">
+                    {hud.chargeAction || 'POWER'}
+                  </span>
+                  <div className="w-24 h-2 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full bg-[#f2b72c] transition-none"
+                      style={{ width: `${Math.round(Math.min(1, hud.chargeValue ?? 0) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {hud.isLocalVersus && (hud.awayChargeValue ?? 0) > 0.01 && (
+                <div className="flex items-center gap-2 rounded-full bg-[#090b0f]/90 border border-[#38bdf8]/50 px-3 py-1 shadow-md">
+                  <span className="font-display font-bold text-[10px] tracking-wider text-[#38bdf8] uppercase min-w-[44px]">
+                    {hud.awayChargeAction || 'POWER'}
+                  </span>
+                  <div className="w-24 h-2 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full bg-[#38bdf8] transition-none"
+                      style={{ width: `${Math.round(Math.min(1, hud.awayChargeValue ?? 0) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Mobile Touch Controls (in Local Versus, show only when Touch is assigned or manually toggled) */}
           {!hud.paused &&
             hud.phase !== 'fulltime' &&
@@ -1538,6 +1715,7 @@ export default function App() {
               showTouchPad) && (
             <TouchControls
               hasBall={hud.isLocalVersus ? Boolean(hud.touchHasBall) : hud.hasBall}
+              isReceivingPass={hud.isLocalVersus ? Boolean(hud.touchIsReceiving) : Boolean(hud.isReceivingPass)}
               forceVisible={
                 showTouchPad ||
                 (Boolean(hud.isLocalVersus) &&
@@ -1557,6 +1735,17 @@ export default function App() {
                 }
               }}
               onPass={() => engineRef.current?.triggerTouchAction('pass')}
+              onPassHold={(held) => engineRef.current?.setTouchActionHold('pass', held)}
+              onThrough={() => engineRef.current?.triggerTouchAction('through')}
+              onThroughHold={(held) => engineRef.current?.setTouchActionHold('through', held)}
+              onLobPass={() => engineRef.current?.triggerTouchAction('lobPass')}
+              onLobPassHold={(held) => engineRef.current?.setTouchActionHold('lobPass', held)}
+              onLobThrough={() => engineRef.current?.triggerTouchAction('lobThrough')}
+              onLobHold={(held) => {
+                if (engineRef.current) {
+                  engineRef.current.touchInput.lobModifierHeld = held;
+                }
+              }}
               onSwitch={() => engineRef.current?.triggerTouchAction('switch')}
               onSkill={() => engineRef.current?.triggerTouchAction('skill')}
               onSprint={(held) => {
@@ -1571,6 +1760,13 @@ export default function App() {
               }}
               onTackle={() => engineRef.current?.triggerTouchAction('tackle')}
               onSlide={() => engineRef.current?.triggerTouchAction('slide')}
+              superShotReady={
+                hud.superShotsEnabled !== false &&
+                (hud.isLocalVersus && hud.touchTeam === 'away'
+                  ? Boolean(hud.awaySuperReady)
+                  : Boolean(hud.homeSuperReady))
+              }
+              onSuperShot={() => engineRef.current?.triggerTouchAction('superShot')}
             />
           )}
 
@@ -1634,7 +1830,7 @@ export default function App() {
                       className="w-full min-h-11 rounded-lg bg-[#090b0f] border border-white/15 px-3 text-sm text-white"
                     >
                       <option value="broadcast">Broadcast / Tele</option>
-                      {!hud.isLocalVersus && <option value="follow">Third-Person Follow</option>}
+                      <option value="follow">Third-Person Follow</option>
                       <option value="global">Global</option>
                       <option value="side">Side</option>
                     </select>

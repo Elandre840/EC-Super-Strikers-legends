@@ -12,6 +12,29 @@ import {
   getGoalkeeperRecoveryDuration,
 } from '../src/game/goalkeeperBalance.mjs';
 import {
+  DEFAULT_MATCH_DURATION_SEC,
+  FAST_SHOT_COOLDOWN,
+  FAST_SHOT_DOUBLE_TAP_WINDOW,
+  FAST_SHOT_POWER_SCALE,
+  FAST_SHOT_SPREAD_MULT,
+  MATCH_DURATION_PRESETS,
+  SUPER_ENERGY_MAX,
+  SUPER_ENERGY_RATES,
+  addSuperEnergy,
+  applySuperShotTrajectory,
+  canActivateSuperShot,
+  consumeSuperEnergy,
+  createFastShotState,
+  formatMatchDurationLabel,
+  getSuperEnergyReward,
+  getSuperShotMaxRange,
+  normalizeMatchDuration,
+  registerShootPressForFastShot,
+  resetFastShotState,
+  shouldBypassKeeperForSuperShot,
+  stepFastShotState,
+} from '../src/game/specialShots.mjs';
+import {
   DEFAULT_CAMERA_SETTINGS,
   dampCameraValue,
   getTargetCameraFov,
@@ -37,19 +60,36 @@ import {
   getTurnSeverity,
 } from '../src/game/movementTuning.mjs';
 import {
+  FIRST_TIME_PASS_BUFFER_TTL,
+  PASS_CHARGE_MAX,
+  PASS_CHARGE_MIN,
+  PASS_CHARGE_RATE,
+  armPassBuffer,
+  clampPassCharge,
+  clearPassBuffer,
   computeLaneObstructionPenalty,
   computePassCandidateScore,
   computePassTrajectory,
+  computeThroughBallTarget,
+  createPassBuffer,
+  createPassChargeState,
   getInterceptionEligibilityRadius,
   nudgeSupportTarget,
+  resetPassChargeState,
+  stepPassBuffer,
 } from '../src/game/passingTuning.mjs';
 import {
+  FIRST_TIME_SHOT_BUFFER_TTL,
+  armShotBuffer,
   clampShotCharge,
+  clearShotBuffer,
   computeShotSpin,
   computeShotSpread,
   computeShotTargetZ,
   computeShotTrajectory,
+  createShotBuffer,
   evaluateAIShotOpportunity,
+  stepShotBuffer,
 } from '../src/game/shootingTuning.mjs';
 import {
   computeLocomotionPose,
@@ -87,6 +127,37 @@ import {
   resolvePairCollision,
   stepBalanceAndContactTimers,
 } from '../src/game/physicalTuning.mjs';
+import {
+  applyTeammateSpacing,
+  computeAttackingSupportTarget,
+  computeDefensiveTacticalTarget,
+  getTacticalAwareness,
+  selectEffectivePresser,
+} from '../src/game/tacticalAI.mjs';
+import {
+  ATTRIBUTE_KEYS,
+  buildAttributeModifiers,
+  classifyPlayingArchetype,
+  computePassErrorAngle,
+  getAccelerationMultiplier,
+  getAgilityTurnMultiplier,
+  getArchetypeLabel,
+  getBallControlTouchScale,
+  getBalanceImpactScale,
+  getBalanceRecoveryMultiplier,
+  getDribbleControlMultiplier,
+  getPaceMultiplier,
+  getPassErrorScale,
+  getPassSpeedFactor,
+  getShotPowerMultiplier,
+  getShotSpreadScale,
+  getStaminaDrainMultiplier,
+  getStaminaRecoveryMultiplier,
+  getStrengthMultiplier,
+  getTacticalAwarenessFactor,
+  normalizePlayerAttributes,
+  rosterPositionToSimRole,
+} from '../src/game/playerAttributes.mjs';
 
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -196,7 +267,7 @@ test('All 4 formats and 3 difficulty levels satisfy reach, speed and interceptio
   const formats = [
     { name: '3v3 Quick', teamSize: 3, mode: 'quick', halfW: 15.9, halfH: 9.9, goalHalfW: 2.75, fmtMax: 1.98, dur: 90, players: 6, intR: 0.76 },
     { name: '3v3 Street', teamSize: 3, mode: 'street', halfW: 13.3, halfH: 8.2, goalHalfW: 2.35, fmtMax: 1.98, dur: 60, players: 6, intR: 0.68 },
-    { name: '5v5 Quick', teamSize: 5, mode: 'quick', halfW: 25.0, halfH: 15.6, goalHalfW: 3.05, fmtMax: 2.15, dur: 90, players: 10, intR: 0.76 },
+    { name: '5v5 Quick', teamSize: 5, mode: 'quick', halfW: 40.0, halfH: 25.0, goalHalfW: 3.80, fmtMax: 2.15, dur: 90, players: 10, intR: 0.76 },
     { name: '5v5 Street', teamSize: 5, mode: 'street', halfW: 16.1, halfH: 10.1, goalHalfW: 2.70, fmtMax: 2.15, dur: 60, players: 10, intR: 0.76 },
   ];
   for (const f of formats) {
@@ -221,14 +292,14 @@ test('Expanded pitch formats preserve formation, field, goal, restart, pass, kee
   const formats = [
     { name: '3v3 Quick', teamSize: 3, street: false, halfW: 15.9, halfH: 9.9, goalHalfW: 2.75, goalHeight: 2.3 },
     { name: '3v3 Street', teamSize: 3, street: true, halfW: 13.3, halfH: 8.2, goalHalfW: 2.35, goalHeight: 2.05 },
-    { name: '5v5 Quick', teamSize: 5, street: false, halfW: 25.0, halfH: 15.6, goalHalfW: 3.05, goalHeight: 2.4 },
+    { name: '5v5 Quick', teamSize: 5, street: false, halfW: 40.0, halfH: 25.0, goalHalfW: 3.80, goalHeight: 2.65 },
     { name: '5v5 Street', teamSize: 5, street: true, halfW: 16.1, halfH: 10.1, goalHalfW: 2.70, goalHeight: 2.15 },
   ];
   const engineSrc = read('src/game/engine.ts');
   const arenaSrc = read('src/game/arena.ts');
   for (const f of formats) {
-    assert.ok(Math.abs(f.halfW * 2 - ({ '3v3 Quick': 31.8, '3v3 Street': 26.6, '5v5 Quick': 50.0, '5v5 Street': 32.2 }[f.name])) < 1e-9);
-    assert.ok(Math.abs(f.halfH * 2 - ({ '3v3 Quick': 19.8, '3v3 Street': 16.4, '5v5 Quick': 31.2, '5v5 Street': 20.2 }[f.name])) < 1e-9);
+    assert.ok(Math.abs(f.halfW * 2 - ({ '3v3 Quick': 31.8, '3v3 Street': 26.6, '5v5 Quick': 80.0, '5v5 Street': 32.2 }[f.name])) < 1e-9);
+    assert.ok(Math.abs(f.halfH * 2 - ({ '3v3 Quick': 19.8, '3v3 Street': 16.4, '5v5 Quick': 50.0, '5v5 Street': 20.2 }[f.name])) < 1e-9);
 
     // Match rebuild's existing relative formation coordinates and keeper placement.
     const formation = f.teamSize === 5
@@ -294,16 +365,16 @@ test('Expanded pitch formats preserve formation, field, goal, restart, pass, kee
   assert.ok(engineSrc.includes("kickoffTeam === 'away' ? 1.45 : 2.8"));
   assert.ok(engineSrc.includes('computePassInterceptPoint('));
   assert.ok(engineSrc.includes('target.receiverState = \'anticipating\';'));
-  assert.ok(engineSrc.includes("Defending: B = Standing Tackle, X = Slide Tackle"));
+  assert.ok(engineSrc.includes("B = Standing Tackle | X = Slide Tackle"));
   assert.ok(engineSrc.includes('calculateGoalkeeperSaveProbability({'));
   assert.ok(arenaSrc.includes('new THREE.PlaneGeometry(halfW * 2 + 1.8, halfH * 2 + 1.6)'));
 });
 
 test('Live goalkeeper save probability covers difficulty, shot conditions, clamps, and one decision per shot', () => {
   const difficulties = [
-    { name: 'rookie', base: 0.38, central: 0.42, wide: 0.204, high: 0.32, fast: 0.26, pointBlank: 0.24 },
-    { name: 'regular', base: 0.50, central: 0.54, wide: 0.324, high: 0.44, fast: 0.38, pointBlank: 0.36 },
-    { name: 'legend', base: 0.66, central: 0.70, wide: 0.484, high: 0.60, fast: 0.54, pointBlank: 0.52 },
+    { name: 'rookie', base: 0.36, central: 0.36, wide: 0.06, high: 0.18, fast: 0.16, pointBlank: 0.18 },
+    { name: 'regular', base: 0.48, central: 0.48, wide: 0.084, high: 0.30, fast: 0.28, pointBlank: 0.30 },
+    { name: 'legend', base: 0.60, central: 0.60, wide: 0.204, high: 0.42, fast: 0.40, pointBlank: 0.42 },
   ];
   const shot = (overrides = {}) => calculateGoalkeeperSaveProbability({
     difficulty: 'regular',
@@ -327,15 +398,15 @@ test('Live goalkeeper save probability covers difficulty, shot conditions, clamp
     assertChance(shot({ difficulty: d.name, isPointBlank: true }), d.pointBlank, `${d.name} point-blank shot`);
   }
 
-  assert.equal(getGoalkeeperBaseSaveProbability('rookie', 'home'), 0.54);
-  assert.equal(getGoalkeeperBaseSaveProbability('regular', 'home'), 0.54);
-  assert.equal(getGoalkeeperBaseSaveProbability('legend', 'home'), 0.54);
-  assertChance(shot({ keeperTeam: 'home' }), 0.58, 'home goalkeeper central shot');
+  assert.equal(getGoalkeeperBaseSaveProbability('rookie', 'home'), 0.49);
+  assert.equal(getGoalkeeperBaseSaveProbability('regular', 'home'), 0.49);
+  assert.equal(getGoalkeeperBaseSaveProbability('legend', 'home'), 0.49);
+  assertChance(shot({ keeperTeam: 'home' }), 0.49, 'home goalkeeper central shot');
 
   // Exercise both actual clamp endpoints through the shared production clamp.
-  assert.equal(clampGoalkeeperSaveProbability(-1), 0.12);
-  assert.equal(clampGoalkeeperSaveProbability(2), 0.90);
-  assertChance(shot({ difficulty: 'rookie', latRatio: 1, heightRatio: 1, ballSpeed: 34, isPointBlank: true }), 0.12, 'calculated lower clamp');
+  assert.equal(clampGoalkeeperSaveProbability(-1), 0.06);
+  assert.equal(clampGoalkeeperSaveProbability(2), 0.86);
+  assertChance(shot({ difficulty: 'rookie', latRatio: 1, heightRatio: 1, ballSpeed: 34, isPointBlank: true }), 0.06, 'calculated lower clamp');
 
   const keeper = { lastEvalShotId: -1 };
   assert.equal(claimGoalkeeperSaveDecision(keeper, 42), true);
@@ -377,7 +448,7 @@ test('Camera target modes frame all formats and smooth mode, switch, kickoff, an
   const formats = [
     { teamSize: 3, isStreet: false, halfW: 15.9, halfH: 9.9 },
     { teamSize: 3, isStreet: true, halfW: 13.3, halfH: 8.2 },
-    { teamSize: 5, isStreet: false, halfW: 25.0, halfH: 15.6 },
+    { teamSize: 5, isStreet: false, halfW: 40.0, halfH: 25.0 },
     { teamSize: 5, isStreet: true, halfW: 16.1, halfH: 10.1 },
   ];
   const players = [
@@ -542,7 +613,7 @@ test('Movement pace, acceleration, turns, analog precision, dribbling, and FPS c
   assert.ok(engineSrc.includes('pass.isThroughBall && iDist <= 0.5'));
   assert.ok(engineSrc.includes('this.performTackle(hero, mx, mz)'));
   assert.ok(engineSrc.includes('this.performSlideTackle(hero, mx, mz)'));
-  assert.ok(engineSrc.includes('hero.skillTimer = 0.34;'));
+  assert.ok(engineSrc.includes('hero.skillTimer = dur;'));
   assert.ok(engineSrc.includes('this.bvx = o.vx;'));
   assert.ok(engineSrc.includes('const diffMult ='));
 });
@@ -815,11 +886,16 @@ test('Sprint 3H.1: update(dt) clears all 5 edge inputs while preserving held inp
   const clearFnMatch = engineSrc.match(/private clearEdgeInputs\(\)\s*\{([\s\S]*?)\}/);
   assert.ok(clearFnMatch, 'clearEdgeInputs() method missing');
   const clearBody = clearFnMatch[1];
-  for (const flag of ['passPressed', 'switchPressed', 'skillPressed', 'tacklePressed', 'slidePressed']) {
-    assert.ok(clearBody.includes(`this.touchInput.${flag} = false;`), `clearEdgeInputs() missing ${flag}`);
+  assert.ok(clearBody.includes('clearInputEdges(this.touchInput);'), 'clearEdgeInputs() must delegate to clearInputEdges(this.touchInput)');
+  const lvSrc = read('src/game/localVersus.mjs');
+  const helperMatch = lvSrc.match(/export function clearInputEdges\(input\)\s*\{([\s\S]*?)\}/);
+  assert.ok(helperMatch, 'clearInputEdges() helper missing');
+  const helperBody = helperMatch[1];
+  for (const flag of ['passPressed', 'throughPressed', 'lobPassPressed', 'lobThroughPressed', 'switchPressed', 'skillPressed', 'tacklePressed', 'slidePressed']) {
+    assert.ok(helperBody.includes(`input.${flag} = false;`), `clearInputEdges() missing ${flag}`);
   }
-  for (const held of ['moveX', 'moveZ', 'sprint', 'pressHeld', 'shootHeld']) {
-    assert.ok(!clearBody.includes(held), `clearEdgeInputs() must not clear held input ${held}`);
+  for (const held of ['moveX', 'moveZ', 'sprint', 'pressHeld', 'shootHeld', 'lobModifierHeld', 'finesseHeld']) {
+    assert.ok(!clearBody.includes(held) && !helperBody.includes(held), `clearEdgeInputs must not clear held input ${held}`);
   }
   // Ensure end-of-frame update loop delegates to this.clearEdgeInputs() instead of partial manual reset
   assert.match(engineSrc, /this\.updateCamera\(dt\);\s*\/\/ Clear edge-triggered inputs[\s\S]*?this\.clearEdgeInputs\(\);/);
@@ -928,9 +1004,9 @@ test('Sprint 3H.1: SWITCH and SLIDE fire once per tap across repeated frames, co
 
   // 6) Verify attacking Xbox shoot charging & pass paths remain intact in engine source
   const engineSrc = read('src/game/engine.ts');
-  assert.ok(engineSrc.includes('this.gpShootHeld = bDown || xDown;'));
-  assert.ok(engineSrc.includes('if (bJust) this.touchInput.tacklePressed = true;'));
-  assert.ok(engineSrc.includes('if (xJust) this.touchInput.slidePressed = true;'));
+  assert.ok(engineSrc.includes('this.gpShootHeld = bDown;'));
+  assert.ok(engineSrc.includes('if (bJust) gpTarget.tacklePressed = true;'));
+  assert.ok(engineSrc.includes('if (xJust) gpTarget.slidePressed = true;'));
   assert.ok(engineSrc.includes('this.autoSwitchHoldTimer = 0.22;'));
 });
 
@@ -1125,7 +1201,7 @@ test('Sprint 3J: Progressive pass trajectories, teammate spacing, interceptions,
   assert.ok(engineSrc.includes('getInterceptionEligibilityRadius('));
   assert.ok(engineSrc.includes('nudgeSupportTarget('));
   assert.ok(engineSrc.includes('this.clearEdgeInputs();'));
-  assert.ok(engineSrc.includes('this.gpShootHeld = bDown || xDown;'));
+  assert.ok(engineSrc.includes('this.gpShootHeld = bDown;'));
 });
 
 // 15. Sprint 3K: Shooting Mechanics, Ball Trajectories & Finishing
@@ -1169,7 +1245,7 @@ test('Sprint 3K: Progressive charge, power caps, running momentum, directional a
   assert.equal(computeShotTargetZ(0, ghw, 0.8, false), 0);
   const mildAim = computeShotTargetZ(0.45, ghw, -0.5, true);
   const fullAim = computeShotTargetZ(1.0, ghw, -0.5, true);
-  assert.ok(mildAim > 0 && fullAim > mildAim && Math.abs(fullAim - ghw * 0.80) < 1e-9);
+  assert.ok(mildAim > 0 && fullAim > mildAim && Math.abs(fullAim - ghw * 0.89) < 1e-9);
 
   // Modest spread rewards balanced facing strikes over sprinting cut-backs
   const setSpread = computeShotSpread({ charge: 0.4, facingDot: 1, latSpeed: 0, playerSpeed: 2, isCutBack: false, baseDirZ: 0 });
@@ -1619,39 +1695,40 @@ test('Sprint 3M.1: Expanded 5v5 Quick/Local Versus pitch keeps aspect ratio, goa
   assert.deepEqual([quick3.halfW, quick3.halfH], [15.9, 9.9]);
   assert.deepEqual([street5.halfW, street5.halfH], [16.1, 10.1]);
 
-  // 5v5 Quick / Local Versus expanded ~33-34% over previous 37.4 x 23.4 m while keeping ~1.60:1 aspect ratio
-  assert.deepEqual([quick5.halfW * 2, quick5.halfH * 2], [50.0, 31.2]);
-  const lengthRatio = (quick5.halfW * 2) / 37.4;
-  const widthRatio = (quick5.halfH * 2) / 23.4;
-  assert.ok(lengthRatio >= 1.25 && lengthRatio <= 1.40, `Unexpected length expansion: ${lengthRatio}`);
-  assert.ok(widthRatio >= 1.25 && widthRatio <= 1.40, `Unexpected width expansion: ${widthRatio}`);
+  // Sprint 3R: 5v5 Quick / Local Versus expanded to 80.0 x 50.0 m while preserving exact 1.60:1 aspect ratio
+  assert.deepEqual([quick5.halfW * 2, quick5.halfH * 2], [80.0, 50.0]);
+  const lengthRatio = (quick5.halfW * 2) / 50.0;
+  const widthRatio = (quick5.halfH * 2) / 31.2;
+  assert.ok(lengthRatio >= 1.55 && lengthRatio <= 1.65, `Unexpected length expansion: ${lengthRatio}`);
+  assert.ok(widthRatio >= 1.55 && widthRatio <= 1.65, `Unexpected width expansion: ${widthRatio}`);
   const aspect = quick5.halfW / quick5.halfH;
   assert.ok(Math.abs(aspect - 1.6) < 0.02, `Aspect ratio drifted from 1.60: ${aspect}`);
 
-  // Goal remains human-proportioned and GK reach preserves corner pockets
-  assert.equal(quick5.goalHalfWidth, 3.05);
-  assert.equal(quick5.goalHeight, 2.4);
+  // Expanded goal proportions (7.60 x 2.65 m, depth 2.05 m) without changing GK reach
+  assert.equal(quick5.goalHalfWidth, 3.80);
+  assert.equal(quick5.goalHeight, 2.65);
+  assert.equal(quick5.goalDepth, 2.05);
   const gkReach = Math.min(2.15, quick5.goalHalfWidth * 0.72);
-  assert.ok(quick5.goalHalfWidth - gkReach >= 0.85);
+  assert.ok(quick5.goalHalfWidth - gkReach >= 1.6);
 });
 
 test('Sprint 3M.1: Broadcast camera framing, Third-Person behind-player tracking, anti-clipping, and 5v5 Local Versus', () => {
   const players5v5 = [
-    { x: -23.6, z: 0 }, { x: -12.5, z: 0 }, { x: -6.0, z: -7.5 }, { x: -6.0, z: 7.5 }, { x: -2.75, z: 0.5 },
-    { x: 23.6, z: 0 }, { x: 12.5, z: 0 }, { x: 6.0, z: -7.5 }, { x: 6.0, z: 7.5 }, { x: 2.75, z: -0.5 },
+    { x: -38.6, z: 0 }, { x: -20.0, z: 0 }, { x: -9.6, z: -12.0 }, { x: -9.6, z: 12.0 }, { x: -4.4, z: 0.5 },
+    { x: 38.6, z: 0 }, { x: 20.0, z: 0 }, { x: 9.6, z: -12.0 }, { x: 9.6, z: 12.0 }, { x: 4.4, z: -0.5 },
   ];
   const target = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
 
-  // Broadcast camera tracks ball horizontally and frames expanded 50x31.2m pitch cleanly
+  // Broadcast camera tracks ball horizontally and frames expanded 80x50m pitch cleanly
   const bcSettings = normalizeCameraSettings({ mode: 'broadcast', zoom: 1, height: 0, smoothing: 4.5 });
-  updateCameraTarget(target, bcSettings, 5, false, 25.0, 15.6, 'playing', 0, 0, 0, 0, players5v5);
+  updateCameraTarget(target, bcSettings, 5, false, 40.0, 25.0, 'playing', 0, 0, 0, 0, players5v5);
   const bcCenterX = target.x;
   const bcCenterY = target.y;
   const bcCenterZ = target.z;
-  assert.ok(bcCenterY >= 8.5 && bcCenterY <= 11.5 && bcCenterZ > 24, `Broadcast camera should sit low & telephoto on 50x31m pitch: y=${bcCenterY}, z=${bcCenterZ}`);
-  updateCameraTarget(target, bcSettings, 5, false, 25.0, 15.6, 'playing', 19, 2, 16, 1, players5v5);
-  assert.ok(target.x > bcCenterX + 8 && target.lookX > 10, 'Broadcast camera pans smoothly toward attacking goal');
-  assert.ok(target.z > 15.6, 'Broadcast camera remains on open south (+Z) sideline with zero stand clipping');
+  assert.ok(bcCenterY >= 8.5 && bcCenterY <= 12.0 && bcCenterZ > 24, `Broadcast camera should sit low & telephoto on 80x50m pitch: y=${bcCenterY}, z=${bcCenterZ}`);
+  updateCameraTarget(target, bcSettings, 5, false, 40.0, 25.0, 'playing', 30, 2, 26, 1, players5v5);
+  assert.ok(target.x > bcCenterX + 12 && target.lookX > 15, 'Broadcast camera pans smoothly toward attacking goal');
+  assert.ok(target.z > 25.0, 'Broadcast camera remains on open south (+Z) sideline with zero stand clipping');
 
   // Camera persistence supports 'broadcast' without breaking single-player defaults
   const storeMap = new Map();
@@ -1659,6 +1736,7 @@ test('Sprint 3M.1: Broadcast camera framing, Third-Person behind-player tracking
   saveCameraSettings(bcSettings, mockStore);
   assert.deepEqual(loadCameraSettings(mockStore), bcSettings);
   assert.equal(normalizeLocalVersusCameraMode('invalid'), 'broadcast');
+  assert.equal(normalizeLocalVersusCameraMode('follow'), 'follow');
   assert.equal(normalizeLocalVersusCameraMode('global'), 'global');
   assert.equal(normalizeLocalVersusCameraMode('side'), 'side');
 
@@ -1761,8 +1839,8 @@ test('Sprint 3M.2: Camera-relative horizontal movement, zero feedback loop, and 
   const v60 = runSteps(60);
   assert.ok(Math.abs(v20 - v60) < 1e-6 && Math.abs(v30 - v60) < 1e-6, `Damping drifted across FPS: ${v20}, ${v30}, ${v60}`);
 
-  // Local Versus must never assign Third-Person Follow as the shared camera
-  assert.equal(normalizeLocalVersusCameraMode('follow'), 'broadcast');
+  // Sprint 3R: Unified camera system allows Third-Person Follow in Local Versus too
+  assert.equal(normalizeLocalVersusCameraMode('follow'), 'follow');
 });
 
 test('Sprint 3M.2: Pitch-focused Broadcast frustum framing and presentation-aware stadium visibility', () => {
@@ -1818,7 +1896,7 @@ test('Sprint 3M.2: Pitch-focused Broadcast frustum framing and presentation-awar
   assert.ok(engineSrc.includes('getTargetCameraFov('));
   assert.ok(engineSrc.includes('this.syncArenaPresentation();'));
   assert.ok(engineSrc.includes("const showFull = this.phase !== 'playing';"));
-  assert.ok(engineSrc.includes('if (!this.arena || !this.arena.presentationGroup.visible) return;'));
+  assert.ok(engineSrc.includes('if (!this.arena || !this.arena.crowdGroup.visible) return;'));
   assert.ok(engineSrc.includes('const clampedGoalYaw = attackYaw + THREE.MathUtils.clamp(wrapAngleDelta(attackYaw, goalYaw), -0.28, 0.28);'));
 });
 
@@ -2054,7 +2132,7 @@ test('Sprint 3O: Angle-bisector positioning, near/far-post cover, cautious 1v1 n
   const rk = calculateGoalkeeperSaveProbability({ difficulty: 'rookie', keeperTeam: 'away', latRatio: 0.4, heightRatio: 0.4, ballSpeed: 20, isPointBlank: false, shotDistance: 14 });
   const rg = calculateGoalkeeperSaveProbability({ difficulty: 'regular', keeperTeam: 'away', latRatio: 0.4, heightRatio: 0.4, ballSpeed: 20, isPointBlank: false, shotDistance: 14 });
   const lg = calculateGoalkeeperSaveProbability({ difficulty: 'legend', keeperTeam: 'away', latRatio: 0.4, heightRatio: 0.4, ballSpeed: 20, isPointBlank: false, shotDistance: 14 });
-  assert.ok(rk < rg && rg < lg && lg <= 0.90 && rk >= 0.12);
+  assert.ok(rk < rg && rg < lg && lg <= 0.86 && rk >= 0.06);
 
   // Close-range & mid-recovery shots are harder to save than fresh long-range efforts
   const longFresh = calculateGoalkeeperSaveProbability({ difficulty: 'regular', keeperTeam: 'away', latRatio: 0.3, heightRatio: 0.3, ballSpeed: 20, isPointBlank: false, shotDistance: 24, isRecovering: false });
@@ -2114,6 +2192,777 @@ test('Sprint 3O: Context-sensitive diving, physical save deflections, recovery d
   assert.ok(engineSrc.includes('resolvePairCollision('), 'Sprint 3N collisions preserved');
   assert.ok(engineSrc.includes('projectCameraRelativeMovement('), 'Sprint 3M.2 camera preserved');
   assert.ok(/computeFirstTouch\s*\(/.test(engineSrc), 'Sprint 3I first touch preserved');
+});
+
+// 22. Sprint 3P: Tactical AI and Intelligent Off-Ball Football Movement
+test('Sprint 3P: Attacking support triangles, back-line striker runs, wing width, weak-side tuck, and teammate spacing', () => {
+  const out = { x: 0, z: 0 };
+
+  // Striker makes smart forward run behind opponent back line & pushes deeper during counterattack
+  computeAttackingSupportTarget(out, {
+    role: 'striker', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 0, ballZ: 2, carrierX: 0, carrierZ: 2, oppBackLineX: 10, nearestDefenderZ: 1, nearestDefenderDist: 2.0,
+    counterTimer: 0, awareness: 0.88,
+  });
+  const buildupX = out.x;
+  assert.ok(buildupX > 6.5 && buildupX < 22.5, `Striker run should threaten beyond ball: ${buildupX}`);
+  assert.ok(out.z < 0, 'Striker drifts opposite ball & clear of nearest marking defender');
+
+  computeAttackingSupportTarget(out, {
+    role: 'striker', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 0, ballZ: 2, carrierX: 0, carrierZ: 2, oppBackLineX: 10, nearestDefenderZ: 1, nearestDefenderDist: 2.0,
+    counterTimer: 2.0, awareness: 0.88,
+  });
+  assert.ok(out.x > buildupX + 0.8, 'Counterattack transition drives striker deeper into open space');
+
+  // Ball-side wing stretches wide while weak-side wing tucks inside & higher
+  computeAttackingSupportTarget(out, {
+    role: 'midfielder', laneBias: 1, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 2, ballZ: 6, carrierX: 2, carrierZ: 6, oppBackLineX: 12, counterTimer: 0, awareness: 0.88,
+  });
+  const ballSideX = out.x;
+  const ballSideZ = Math.abs(out.z);
+
+  computeAttackingSupportTarget(out, {
+    role: 'midfielder', laneBias: -1, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 2, ballZ: 6, carrierX: 2, carrierZ: 6, oppBackLineX: 12, counterTimer: 0, awareness: 0.88,
+  });
+  assert.ok(ballSideZ > Math.abs(out.z) + 2.0, 'Ball-side wing must hold wider width than weak-side wing');
+  assert.ok(out.x > ballSideX, 'Weak-side wing tucks slightly higher for diagonal switches');
+
+  // Defender stays safely behind ball as outlet & counter cover
+  computeAttackingSupportTarget(out, {
+    role: 'defender', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 12, ballZ: -3, carrierX: 12, carrierZ: -3, oppBackLineX: 18, counterTimer: 0, awareness: 0.88,
+  });
+  assert.ok(out.x < 10 && out.x > -18, `Defender should anchor outlet behind attack: ${out.x}`);
+
+  // Pairwise teammate spacing prevents two off-ball attackers converging onto one spot
+  const self = { team: 'home', role: 'midfielder', x: 5, z: 3 };
+  const mates = [self, { team: 'home', role: 'striker', x: 6, z: 3 }];
+  applyTeammateSpacing(out, 6, 3, self, mates, 25, 15.6);
+  assert.ok(Math.hypot(out.x - 6, out.z - 3) > 1.2, 'Teammate spacing pushes overlapping support targets apart');
+});
+
+test('Sprint 3P: Defensive pressing selection, cover, runner tracking, lane shadows, difficulty balance, and Local Versus symmetry', () => {
+  // Effective presser skips recovering defender when a fresh teammate is close
+  const players = [
+    { team: 'home', role: 'defender', x: -5, z: 0, stunTimer: 0, tackleRecoveryTimer: 0.32 },
+    { team: 'home', role: 'midfielder', x: -5.8, z: 0.2, stunTimer: 0, tackleRecoveryTimer: 0 },
+    { team: 'home', role: 'keeper', x: -24, z: 0, stunTimer: 0, tackleRecoveryTimer: 0 },
+  ];
+  const presser = selectEffectivePresser(players, 'home', -4, 0, -25, 1);
+  assert.equal(presser.role, 'midfielder', 'Fresh teammate should take over pressing from recovering defender');
+
+  // Defensive cover tracks dangerous opposing runner breaking toward own goal
+  const dOut = { x: 0, z: 0 };
+  computeDefensiveTacticalTarget(dOut, {
+    role: 'defender', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: -4, ballZ: -6, presserX: -5, presserZ: -5, hasDangerousRunner: false, awareness: 0.88,
+  });
+  const baseDefZ = dOut.z;
+
+  computeDefensiveTacticalTarget(dOut, {
+    role: 'defender', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: -4, ballZ: -6, presserX: -5, presserZ: -5,
+    runnerX: -12, runnerZ: 6, hasDangerousRunner: true, awareness: 0.88,
+  });
+  assert.ok(dOut.z > baseDefZ + 1.5, 'Defender shifts toward dangerous off-ball runner on opposite side');
+  assert.ok(dOut.x < -11, 'Defender holds goal-side of dangerous runner');
+
+  // Midfielder shadows central passing lane between carrier & runner; drops deeper on transition recovery
+  computeDefensiveTacticalTarget(dOut, {
+    role: 'midfielder', laneBias: -1, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: -2, ballZ: -4, presserX: -3, presserZ: -3, hasDangerousRunner: false, transitionRecover: 0, awareness: 0.88,
+  });
+  const settledMidX = dOut.x;
+  computeDefensiveTacticalTarget(dOut, {
+    role: 'midfielder', laneBias: -1, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: -2, ballZ: -4, presserX: -3, presserZ: -3, hasDangerousRunner: false, transitionRecover: 1.0, awareness: 0.88,
+  });
+  assert.ok(dOut.x < settledMidX - 1.0, 'Midfielder drops back during possession-loss recovery window');
+
+  // Difficulty & Local Versus symmetry
+  assert.equal(getTacticalAwareness('rookie', true, 'home'), getTacticalAwareness('legend', true, 'away'));
+  const aR = getTacticalAwareness('rookie', false, 'away');
+  const aM = getTacticalAwareness('regular', false, 'away');
+  const aL = getTacticalAwareness('legend', false, 'away');
+  assert.ok(aR < aM && aM < aL && aL <= 0.96, 'Difficulty awareness scales Rookie < Regular < Legend cleanly');
+
+  // Mirror symmetry between Home and Away in Local Versus
+  const hOut = { x: 0, z: 0 };
+  const aOut = { x: 0, z: 0 };
+  computeAttackingSupportTarget(hOut, {
+    role: 'striker', laneBias: 0, attackDir: 1, ownGoalX: -25, halfW: 25, halfH: 15.6,
+    ballX: 4, ballZ: 3, carrierX: 4, carrierZ: 3, oppBackLineX: 12, counterTimer: 1.0, awareness: 0.88,
+  });
+  computeAttackingSupportTarget(aOut, {
+    role: 'striker', laneBias: 0, attackDir: -1, ownGoalX: 25, halfW: 25, halfH: 15.6,
+    ballX: -4, ballZ: -3, carrierX: -4, carrierZ: -3, oppBackLineX: -12, counterTimer: 1.0, awareness: 0.88,
+  });
+  assert.ok(Math.abs(hOut.x + aOut.x) < 1e-6 && Math.abs(hOut.z + aOut.z) < 1e-6, 'Home and Away attacking AI must be strictly symmetric');
+
+  // Verify engine wiring & Sprint 3I-3O preservation
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('selectEffectivePresser('));
+  assert.ok(engineSrc.includes('computeAttackingSupportTarget('));
+  assert.ok(engineSrc.includes('applyTeammateSpacing('));
+  assert.ok(engineSrc.includes('computeDefensiveTacticalTarget('));
+  assert.ok(engineSrc.includes('getTacticalAwareness('));
+  assert.ok(engineSrc.includes('nudgeSupportTarget('), 'Sprint 3J triangle guard preserved');
+  assert.ok(engineSrc.includes('computeGoalkeeperPositionTarget('), 'Sprint 3O GK preserved');
+  assert.ok(engineSrc.includes('resolvePairCollision('), 'Sprint 3N collisions preserved');
+  assert.ok(engineSrc.includes('projectCameraRelativeMovement('), 'Sprint 3M.2 camera preserved');
+  assert.ok(/computeFirstTouch\s*\(/.test(engineSrc), 'Sprint 3I first touch preserved');
+});
+
+// 23. Sprint 3Q: Player Individuality, Football Attributes & Playing Styles
+test('Sprint 3Q: Attribute model, backward-compatible defaults, archetype classification, movement, ball control, passing, and shooting', () => {
+  // Missing/older records produce complete valid attributes clamped cleanly inside [40..99]
+  const legacyHero = normalizePlayerAttributes(undefined, 'striker', 'Speed Finisher');
+  const legacyDef = normalizePlayerAttributes(null, 'defender', 'Box-to-Box');
+  const legacyMid = normalizePlayerAttributes({ passing: 120, strength: 12 }, 'midfielder', 'Street Trickster');
+  for (const key of ATTRIBUTE_KEYS) {
+    assert.ok(legacyHero[key] >= 40 && legacyHero[key] <= 99, `Hero attr ${key} out of bounds`);
+    assert.ok(legacyDef[key] >= 40 && legacyDef[key] <= 99, `Def attr ${key} out of bounds`);
+    assert.ok(legacyMid[key] >= 40 && legacyMid[key] <= 99, `Mid attr ${key} out of bounds`);
+  }
+  assert.equal(legacyMid.passing, 99, 'Over-max overrides clamp to 99');
+  assert.equal(legacyMid.strength, 40, 'Sub-min overrides clamp to 40');
+  assert.equal(rosterPositionToSimRole('GK'), 'keeper');
+  assert.equal(rosterPositionToSimRole('DF'), 'defender');
+  assert.equal(rosterPositionToSimRole('MF'), 'midfielder');
+  assert.equal(rosterPositionToSimRole('ST'), 'striker');
+
+  // Playing-style archetypes emerge naturally from attribute profiles
+  assert.equal(
+    classifyPlayingArchetype({ pace: 92, acceleration: 90, agility: 82, ballControl: 76, passing: 70, shooting: 72, strength: 64, balance: 68, stamina: 78, tacticalAwareness: 72 }),
+    'SPEEDSTER',
+  );
+  assert.equal(
+    classifyPlayingArchetype({ pace: 72, acceleration: 74, agility: 80, ballControl: 88, passing: 90, shooting: 70, strength: 68, balance: 74, stamina: 78, tacticalAwareness: 88 }),
+    'PLAYMAKER',
+  );
+  assert.equal(
+    classifyPlayingArchetype({ pace: 74, acceleration: 75, agility: 73, ballControl: 76, passing: 70, shooting: 92, strength: 74, balance: 74, stamina: 72, tacticalAwareness: 80 }),
+    'FINISHER',
+  );
+  assert.equal(
+    classifyPlayingArchetype({ pace: 68, acceleration: 68, agility: 66, ballControl: 66, passing: 70, shooting: 60, strength: 92, balance: 88, stamina: 80, tacticalAwareness: 76 }),
+    'BALL_WINNER',
+  );
+  assert.equal(
+    classifyPlayingArchetype({ pace: 76, acceleration: 76, agility: 76, ballControl: 76, passing: 76, shooting: 76, strength: 76, balance: 76, stamina: 76, tacticalAwareness: 76 }),
+    'ALL_ROUNDER',
+  );
+  assert.equal(getArchetypeLabel('PLAYMAKER'), 'Playmaker');
+
+  // Fast winger vs strong defender: pace, acceleration, agility, and strength remain bounded & believable
+  const winger = normalizePlayerAttributes({ pace: 91, acceleration: 92, agility: 89, strength: 61, balance: 69 }, 'striker', 'Speed Finisher');
+  const defender = normalizePlayerAttributes({ pace: 64, acceleration: 62, agility: 63, strength: 91, balance: 88 }, 'defender', 'Box-to-Box');
+  const playmaker = normalizePlayerAttributes({ ballControl: 90, passing: 91, tacticalAwareness: 90, shooting: 72 }, 'midfielder', 'Street Trickster');
+  const finisher = normalizePlayerAttributes({ shooting: 92, passing: 70, ballControl: 82 }, 'striker', 'Clinical Striker');
+
+  assert.ok(getPaceMultiplier(winger) > getPaceMultiplier(defender));
+  assert.ok(getPaceMultiplier(winger) <= 1.07 && getPaceMultiplier(defender) >= 0.93, 'Pace differences stay realistic');
+  assert.ok(getAccelerationMultiplier(winger) > getAccelerationMultiplier(defender));
+  assert.ok(getAgilityTurnMultiplier(winger) > getAgilityTurnMultiplier(defender));
+
+  const wSpeed = getControlledMoveSpeed(7.35, true, false, 1, 1, 1, 0.7, getAgilityTurnMultiplier(winger));
+  const dSpeed = getControlledMoveSpeed(7.35, true, false, 1, 1, 1, 0.7, getAgilityTurnMultiplier(defender));
+  assert.ok(wSpeed > dSpeed, 'Agile winger retains more speed through sharp sprint turns');
+
+  const wAccel = getMovementAccelerationLambda(false, false, false, true, false, false, false, 0.6, getAccelerationMultiplier(winger), getAgilityTurnMultiplier(winger));
+  const dAccel = getMovementAccelerationLambda(false, false, false, true, false, false, false, 0.6, getAccelerationMultiplier(defender), getAgilityTurnMultiplier(defender));
+  assert.ok(wAccel > dAccel, 'Faster-accelerating winger ramps velocity quicker');
+
+  // Ball control affects difficult first touches without magnetic control
+  const hiTouch = { offX: 0, offZ: 0, duration: 0, cushionDist: 0, isDifficult: false };
+  const loTouch = { offX: 0, offZ: 0, duration: 0, cushionDist: 0, isDifficult: false };
+  computeFirstTouch(hiTouch, -17, 1, 0.85, 0, 0, 0.5, getBallControlTouchScale(playmaker));
+  computeFirstTouch(loTouch, -17, 1, 0.85, 0, 0, 0.5, getBallControlTouchScale(defender));
+  assert.ok(hiTouch.cushionDist < loTouch.cushionDist && hiTouch.cushionDist >= 0.28, 'Higher ball control produces cleaner but non-magnetic touch');
+  assert.ok(getDribbleControlMultiplier(playmaker) > getDribbleControlMultiplier(defender));
+  assert.ok(getDribbleTetherLambda(6.0, getDribbleControlMultiplier(playmaker)) > getDribbleTetherLambda(6.0, getDribbleControlMultiplier(defender)));
+
+  // Passing & shooting individuality stay fair and bounded
+  const pHi = { speed: 0, bvy: 0 };
+  const pLo = { speed: 0, bvy: 0 };
+  computePassTrajectory(pHi, 14, 5, getPassSpeedFactor(playmaker));
+  computePassTrajectory(pLo, 14, 5, getPassSpeedFactor(defender));
+  assert.ok(pHi.speed >= pLo.speed, 'Better passer hits crisper medium/long pass');
+  assert.ok(getPassErrorScale(playmaker) < getPassErrorScale(defender));
+  const hiPassErr = Math.abs(computePassErrorAngle(playmaker, 16, true, 1));
+  const loPassErr = Math.abs(computePassErrorAngle(defender, 16, true, 1));
+  assert.ok(hiPassErr < loPassErr && loPassErr <= 0.058, 'Pressured long pass error stays modest and attribute-scaled');
+
+  const sHi = { power: 0, baseLoft: 0 };
+  const sLo = { power: 0, baseLoft: 0 };
+  computeShotTrajectory(sHi, { charge: 0.72, dist: 11, teamSize: 5, goalHeight: 2.4, shootingPowerMult: getShotPowerMultiplier(finisher) });
+  computeShotTrajectory(sLo, { charge: 0.72, dist: 11, teamSize: 5, goalHeight: 2.4, shootingPowerMult: getShotPowerMultiplier(defender) });
+  assert.ok(sHi.power > sLo.power, 'Finisher generates modestly higher clean strike power');
+  const spreadHi = computeShotSpread({ charge: 0.7, facingDot: 0.9, latSpeed: 2.5, playerSpeed: 6, isCutBack: false, baseDirZ: 0.2, shootingSpreadScale: getShotSpreadScale(finisher) });
+  const spreadLo = computeShotSpread({ charge: 0.7, facingDot: 0.9, latSpeed: 2.5, playerSpeed: 6, isCutBack: false, baseDirZ: 0.2, shootingSpreadScale: getShotSpreadScale(defender) });
+  assert.ok(spreadHi < spreadLo && spreadHi > 0.005, 'Finisher shoots tighter without guaranteed laser shots');
+});
+
+test('Sprint 3Q: Physical contests, stamina, tactical awareness, FPS consistency, Local Versus fairness, and save/roster compatibility', () => {
+  const strongAttrs = normalizePlayerAttributes({ strength: 92, balance: 89, stamina: 90, tacticalAwareness: 88, agility: 64 }, 'defender', 'Box-to-Box');
+  const lightAttrs = normalizePlayerAttributes({ strength: 60, balance: 62, stamina: 62, tacticalAwareness: 66, agility: 88 }, 'striker', 'Speed Finisher');
+  const strongMods = buildAttributeModifiers(strongAttrs, 'defender');
+  const lightMods = buildAttributeModifiers(lightAttrs, 'striker');
+
+  // Strength & balance materially influence shoulder challenges without automatic wins
+  const strongCarrier = {
+    id: 'h-def', team: 'home', role: 'defender', x: 0, z: 0, vx: 1.5, vz: 0, facing: Math.PI / 2,
+    balance: 0.95, contactCooldown: 0, contactTimer: 0, contactSide: 0, shieldIntensity: 0.5, shieldTimer: 0,
+    tackleTimer: 0, skillTimer: 0, stunTimer: 0,
+    attrStrengthMult: strongMods.strengthMult, attrBalanceRecMult: strongMods.balanceRecMult, attrBalanceDipScale: strongMods.balanceDipScale, attrAgilityMult: strongMods.agilityMult,
+  };
+  const lightCarrier = { ...strongCarrier, id: 'h-wng', role: 'striker', attrStrengthMult: lightMods.strengthMult, attrBalanceRecMult: lightMods.balanceRecMult, attrBalanceDipScale: lightMods.balanceDipScale, attrAgilityMult: lightMods.agilityMult };
+  const challenger = {
+    id: 'a-def', team: 'away', role: 'defender', x: 0.72, z: 0.35, vx: -3.2, vz: -0.5, facing: -Math.PI / 2,
+    balance: 0.95, contactCooldown: 0, contactTimer: 0, contactSide: 0, shieldIntensity: 0, shieldTimer: 0,
+    tackleTimer: 0, skillTimer: 0, stunTimer: 0,
+    attrStrengthMult: strongMods.strengthMult, attrBalanceRecMult: 1, attrBalanceDipScale: 1, attrAgilityMult: 1,
+  };
+  const chStrong = { outcome: 'none', pushX: 0, pushZ: 0, carrierBalanceLoss: 0, challengerBalanceLoss: 0, knockBallSpeed: 0 };
+  const chLight = { outcome: 'none', pushX: 0, pushZ: 0, carrierBalanceLoss: 0, challengerBalanceLoss: 0, knockBallSpeed: 0 };
+  evaluateShoulderChallenge(chStrong, strongCarrier, challenger, 0.45, 'side', 4.5, 0.5);
+  evaluateShoulderChallenge(chLight, lightCarrier, challenger, 0.45, 'side', 4.5, 0.5);
+  assert.ok(getPlayerStrength('defender', strongMods.strengthMult) > getPlayerStrength('striker', lightMods.strengthMult));
+  assert.ok(chStrong.outcome !== 'dislodge' || chLight.outcome === 'dislodge', 'Stronger balanced carrier holds up better under identical shoulder challenge');
+
+  // Balance recovery & stamina efficiency scale smoothly and stay FPS-consistent (20/30/60 FPS)
+  assert.ok(getBalanceRecoveryMultiplier(strongAttrs) > getBalanceRecoveryMultiplier(lightAttrs));
+  assert.ok(getBalanceImpactScale(strongAttrs) < getBalanceImpactScale(lightAttrs));
+  assert.ok(getStaminaDrainMultiplier(strongAttrs) < getStaminaDrainMultiplier(lightAttrs));
+  assert.ok(getStaminaRecoveryMultiplier(strongAttrs) > getStaminaRecoveryMultiplier(lightAttrs));
+
+  const simBalance = (fps) => {
+    const dt = 1 / fps;
+    const p = { contactCooldown: 0, contactTimer: 0, shieldTimer: 0, contactSide: 0, balance: 0.55, vx: 3, vz: 0, shieldIntensity: 0, attrBalanceRecMult: strongMods.balanceRecMult, attrAgilityMult: strongMods.agilityMult };
+    for (let i = 0; i < fps; i++) stepBalanceAndContactTimers(p, dt, false, false);
+    return p.balance;
+  };
+  const b20 = simBalance(20);
+  const b30 = simBalance(30);
+  const b60 = simBalance(60);
+  assert.ok(Math.abs(b20 - b60) < 1e-4 && Math.abs(b30 - b60) < 1e-4, 'Balance recovery is strictly FPS-consistent across 20/30/60 FPS');
+
+  // Tactical awareness scales fairly and symmetrically in Local Versus
+  assert.ok(getTacticalAwarenessFactor(strongAttrs) > getTacticalAwarenessFactor(lightAttrs));
+  assert.equal(
+    getTacticalAwareness('rookie', true, 'home', strongMods.awarenessFactor),
+    getTacticalAwareness('legend', true, 'away', strongMods.awarenessFactor),
+    'Identical player attributes behave identically for Home and Away in Local Versus',
+  );
+
+  // Confirm existing save keys, roster, StrikerCard, and Sprint 3I-3P engine wiring stay intact
+  const rosterSrc = read('src/data/roster.ts');
+  assert.ok(rosterSrc.includes('DEFAULT_SQUAD_ROSTER') && rosterSrc.includes('normalizeSquadIds'));
+  const cardSrc = read('src/components/StrikerCard.tsx');
+  assert.ok(cardSrc.includes('handleDownloadPNG') && cardSrc.includes('playStyle'));
+  const storageSrc = read('src/game/storage.ts');
+  assert.ok(storageSrc.includes("ecss_profile_v1") && storageSrc.includes("ecss_squad_selection_v1"));
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('normalizePlayerAttributes(') && engineSrc.includes('buildAttributeModifiers('));
+  assert.ok(engineSrc.includes('computePassErrorAngle('));
+  assert.ok(engineSrc.includes('hero.attrStaminaDrainMult'));
+  assert.ok(engineSrc.includes('isVersusSpawn ? \'Balanced\' : clubStyle'), 'Local Versus enforces symmetric neutral club style');
+});
+
+// 24. Sprint 3R: Major Gameplay Refinement
+test('Sprint 3R: Expanded 80x50m 5v5 pitch, 7.60x2.65m goals, first-time shot buffering, and intelligent through balls', () => {
+  const q5 = getPitchDimensions(5, false);
+  const s5 = getPitchDimensions(5, true);
+  const q3 = getPitchDimensions(3, false);
+  const s3 = getPitchDimensions(3, true);
+
+  // Expanded 5v5 Quick / Local Versus pitch & goal; Street/3v3 untouched
+  assert.deepEqual([q5.halfW, q5.halfH, q5.goalHalfWidth, q5.goalHeight, q5.goalDepth], [40.0, 25.0, 3.80, 2.65, 2.05]);
+  assert.deepEqual([s5.halfW, s5.halfH], [16.1, 10.1]);
+  assert.deepEqual([q3.halfW, q3.halfH], [15.9, 9.9]);
+  assert.deepEqual([s3.halfW, s3.halfH], [13.3, 8.2]);
+
+  // Sprint travel time feels authentically spacious across 80m (~9.5-12s box-to-box at ~7.35 m/s)
+  const sprintTimeFullPitch = (q5.halfW * 2) / 7.35;
+  assert.ok(sprintTimeFullPitch >= 10.0 && sprintTimeFullPitch <= 12.5, `Unexpected full-pitch sprint time: ${sprintTimeFullPitch.toFixed(2)}s`);
+
+  // First-time shot buffer lifecycle: arm -> sustain charge -> timeout clear -> explicit cancel
+  const buf = createShotBuffer();
+  assert.equal(buf.active, false);
+  armShotBuffer(buf, 0.12, { isChip: true, isFinesse: false, mx: 1, mz: -0.25 });
+  assert.equal(buf.active, true);
+  assert.equal(buf.isChip, true);
+  assert.ok(buf.charge > 0.1 && buf.charge <= 1.0);
+  // Keep alive while receiving; expires cleanly past TTL
+  assert.equal(stepShotBuffer(buf, 0.25, true), true);
+  assert.equal(stepShotBuffer(buf, FIRST_TIME_SHOT_BUFFER_TTL + 0.05, true), false);
+  assert.equal(buf.active, false);
+  // Clears immediately if player loses receiving context (intercept/switch/pause/goal)
+  armShotBuffer(buf, 0.05, { isChip: false, isFinesse: true, mx: 1, mz: 0 });
+  assert.equal(stepShotBuffer(buf, 0.016, false), false);
+  assert.equal(buf.active, false);
+  armShotBuffer(buf, 0.05, {});
+  clearShotBuffer(buf);
+  assert.equal(buf.active, false);
+  assert.equal(buf.charge, 0);
+
+  // Intelligent through-ball targeting leads runner along velocity vector & avoids blockers
+  const tbOut = { x: 0, z: 0, leadDist: 0, isThroughBall: true };
+  computeThroughBallTarget(tbOut, {
+    passerX: 0, passerZ: 0, attackDir: 1, aimX: 1, aimZ: 0, hasAim: true,
+    receiver: { x: 10, z: 4, vx: 6.5, vz: 0 },
+    defenders: [],
+    halfW: 40, halfH: 25, isLobbed: false,
+  });
+  assert.ok(tbOut.x > 12.5 && tbOut.x < 22, `Through ball should lead forward runner into space: x=${tbOut.x}`);
+  assert.equal(tbOut.isThroughBall, true);
+
+  // Diagonal run lead preserves lateral component and respects pitch boundaries
+  const diagOut = { x: 0, z: 0, leadDist: 0, isThroughBall: true };
+  computeThroughBallTarget(diagOut, {
+    passerX: 25, passerZ: 10, attackDir: 1, aimX: 0.7, aimZ: -0.7, hasAim: true,
+    receiver: { x: 37, z: 22, vx: 5.5, vz: 5.0 },
+    defenders: [],
+    halfW: 40, halfH: 25, isLobbed: true,
+  });
+  assert.ok(diagOut.x <= 40 - 1.25 + 1e-9 && diagOut.z <= 25 - 1.15 + 1e-9, `Through ball left pitch bounds: (${diagOut.x}, ${diagOut.z})`);
+
+  // Defender standing in the projected lane nudges through-ball laterally into open space
+  const openOut = { x: 0, z: 0, leadDist: 0, isThroughBall: true };
+  const blockedOut = { x: 0, z: 0, leadDist: 0, isThroughBall: true };
+  computeThroughBallTarget(openOut, {
+    passerX: 0, passerZ: 0, attackDir: 1, aimX: 1, aimZ: 0, hasAim: true,
+    receiver: { x: 14, z: 0, vx: 6.0, vz: 0 },
+    defenders: [],
+    halfW: 40, halfH: 25, isLobbed: false,
+  });
+  computeThroughBallTarget(blockedOut, {
+    passerX: 0, passerZ: 0, attackDir: 1, aimX: 1, aimZ: 0, hasAim: true,
+    receiver: { x: 14, z: 0, vx: 6.0, vz: 0 },
+    defenders: [{ x: 9, z: 0.35 }],
+    halfW: 40, halfH: 25, isLobbed: false,
+  });
+  assert.ok(Math.abs(blockedOut.z - openOut.z) > 0.25, `Blocked through ball should bend away from lane blocker: ${blockedOut.z} vs ${openOut.z}`);
+});
+
+test('Sprint 3R: Aerial crosses, lob combos, chip/finesse shots, Classic Xbox/touch controls, unified cameras, and FPS parity', () => {
+  // Pass trajectory modes: ground vs through vs lob vs lob_through
+  const pG = { speed: 0, bvy: 0, flightTime: 0 };
+  const pT = { speed: 0, bvy: 0, flightTime: 0 };
+  const pL = { speed: 0, bvy: 0, flightTime: 0 };
+  const pLT = { speed: 0, bvy: 0, flightTime: 0 };
+  computePassTrajectory(pG, 20, 5, 1, 'ground');
+  computePassTrajectory(pT, 20, 5, 1, 'through');
+  computePassTrajectory(pL, 20, 5, 1, 'lob');
+  computePassTrajectory(pLT, 20, 5, 1, 'lob_through');
+  assert.ok(pT.speed >= pG.speed, 'Through pass drives at least as crisp as ground pass');
+  assert.ok(pL.bvy >= 3.8 && pL.bvy <= 9.2, `Lob vertical launch out of bounds: ${pL.bvy}`);
+  assert.ok(pLT.bvy >= 3.8 && pLT.bvy <= 9.2, `Lofted through launch out of bounds: ${pLT.bvy}`);
+  assert.ok(pL.bvy > pG.bvy * 2.5, 'Aerial cross clears standing defenders easily');
+
+  // Aerial lob gravity + bounce consistency across 20 / 30 / 60 FPS
+  const simLobApex = (fps) => {
+    const dt = 1 / fps;
+    let y = 0.23;
+    let vy = pL.bvy;
+    let maxY = y;
+    for (let i = 0; i < fps * 2; i++) {
+      vy -= 17.5 * dt;
+      y += vy * dt;
+      if (y > maxY) maxY = y;
+      if (y <= 0.23) break;
+    }
+    return maxY;
+  };
+  const a20 = simLobApex(20);
+  const a30 = simLobApex(30);
+  const a60 = simLobApex(60);
+  assert.ok(a60 > 1.35 && a60 < 3.5, `Aerial lob apex should clear defenders (~1.25m) without moonballing: ${a60.toFixed(2)}m`);
+  assert.ok(Math.abs(a20 - a60) < 0.22 && Math.abs(a30 - a60) < 0.14, `Lob apex drifted across FPS: ${a20}, ${a30}, ${a60}`);
+
+  // Chipped shot (LB+B) vs normal shot vs finesse curled shot (RB+B)
+  const sNorm = { power: 0, baseLoft: 0 };
+  const sChip = { power: 0, baseLoft: 0 };
+  const sFin = { power: 0, baseLoft: 0 };
+  computeShotTrajectory(sNorm, { charge: 0.6, dist: 14, teamSize: 5, goalHeight: 2.65 });
+  computeShotTrajectory(sChip, { charge: 0.6, dist: 14, teamSize: 5, goalHeight: 2.65, isChip: true });
+  computeShotTrajectory(sFin, { charge: 0.6, dist: 14, teamSize: 5, goalHeight: 2.65, isFinesse: true });
+  assert.ok(sChip.baseLoft > sNorm.baseLoft && sChip.power < sNorm.power, 'Chipped shot trades raw power for loft arc');
+  assert.ok(sFin.power < sNorm.power, 'Finesse shot trades slight power for placement/curl');
+
+  const spinNorm = Math.abs(computeShotSpin({ aimOffsetZ: 1.5, goalHalfW: 3.8, latSpeed: 2, charge: 0.7 }));
+  const spinFin = Math.abs(computeShotSpin({ aimOffsetZ: 1.5, goalHalfW: 3.8, latSpeed: 2, charge: 0.7, isFinesse: true }));
+  const spinChip = Math.abs(computeShotSpin({ aimOffsetZ: 1.5, goalHalfW: 3.8, latSpeed: 2, charge: 0.7, isChip: true }));
+  assert.ok(spinFin > spinNorm && spinFin <= 2.65, 'Finesse shot boosts curl within safe cap');
+  assert.ok(spinChip < spinNorm, 'Chipped shot minimizes side curl');
+
+  // Input state helpers preserve all Sprint 3R modifier & action edge fields
+  const inp = createEmptyInputState();
+  inp.lobModifierHeld = true;
+  inp.finesseHeld = true;
+  inp.throughPressed = true;
+  inp.lobPassPressed = true;
+  inp.lobThroughPressed = true;
+  const copy = createEmptyInputState();
+  copyInputState(copy, inp);
+  assert.equal(copy.lobModifierHeld, true);
+  assert.equal(copy.finesseHeld, true);
+  assert.equal(copy.lobThroughPressed, true);
+  clearInputEdges(copy);
+  assert.equal(copy.throughPressed, false);
+  assert.equal(copy.lobPassPressed, false);
+  assert.equal(copy.lobThroughPressed, false);
+  assert.equal(copy.lobModifierHeld, true, 'clearInputEdges preserves held modifier');
+  resetInputState(copy);
+  assert.equal(copy.lobModifierHeld, false);
+  assert.equal(copy.finesseHeld, false);
+
+  // Unified camera modes include 'follow' for both single-player and Local Versus
+  for (const mode of ['broadcast', 'follow', 'global', 'side']) {
+    assert.equal(normalizeLocalVersusCameraMode(mode), mode);
+  }
+  const lvFollow = normalizeLocalVersusConfig({ enabled: true, homeInput: 'gamepad', awayInput: 'keyboard', teamSize: 5, cameraMode: 'follow' });
+  assert.equal(lvFollow.cameraMode, 'follow');
+
+  // Source contract verification for Classic Xbox, Keyboard, Touch, and Engine integration
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('computeThroughBallTarget('));
+  assert.ok(engineSrc.includes('armShotBuffer('));
+  assert.ok(engineSrc.includes('clearShotBuffer('));
+  assert.ok(engineSrc.includes('isIncomingPassReceiver('));
+  assert.ok(engineSrc.includes("if (pass.isAerial && this.by > 1.25) continue;"));
+  assert.ok(engineSrc.includes('this.gpLobModifierHeld = lbDown;'));
+  assert.ok(engineSrc.includes('this.gpFinesseHeld = rbDown;'));
+  assert.ok(engineSrc.includes('_defendersScratch'));
+  assert.ok(engineSrc.includes('isReceivingPass:'));
+  assert.ok(engineSrc.includes('touchIsReceiving:'));
+
+  const touchSrc = read('src/components/TouchControls.tsx');
+  assert.ok(touchSrc.includes('isReceivingPass'));
+  assert.ok(touchSrc.includes('THRU') && touchSrc.includes('CROSS') && touchSrc.includes('LOB'));
+
+  const appSrc = read('src/App.tsx');
+  assert.ok(!appSrc.includes('{!hud.isLocalVersus && <option value="follow">'));
+  assert.ok(appSrc.includes('<option value="follow">Third-Person Follow</option>'));
+  assert.ok(appSrc.includes('Xbox Classic (FC 26):'));
+  assert.ok(appSrc.includes('onThrough=') && appSrc.includes('onLobPass=') && appSrc.includes('onLobThrough='));
+
+  // Arena hill clearance across all 4 pitch formats & multi-part grounded stadium fans
+  for (const [hw, hh] of [[13.3, 8.2], [15.9, 9.9], [16.1, 10.1], [40.0, 25.0]]) {
+    const northHillInnerZ = -(hh + 66) + Math.max(46, hw * 1.15) * 0.9;
+    const northCanopyBackZ = -(hh + 10.4);
+    assert.ok(northHillInnerZ < northCanopyBackZ - 5, `North hill clipped stand on ${hw * 2}x${hh * 2}m`);
+    const sideHillInnerX = (hw + 64) - 28 * 1.4;
+    const endStandBackX = hw + 6.2;
+    assert.ok(sideHillInnerX > endStandBackX + 8, `Side hill clipped goal/stand on ${hw * 2}x${hh * 2}m`);
+  }
+  const arenaSrc = read('src/game/arena.ts');
+  assert.ok(arenaSrc.includes('crowdLegsMesh') && arenaSrc.includes('crowdHeadMesh') && arenaSrc.includes('crowdHairMesh') && arenaSrc.includes('crowdArmMesh'));
+  assert.ok(arenaSrc.includes('LatheGeometry(torsoProfile'));
+  assert.ok(engineSrc.includes('crowdArmMesh.instanceMatrix.needsUpdate = true;'));
+});
+
+// Sprint 3S Test 1: Power-based pass charging, clamping, driven/aerial/through scaling, buffering & Local Versus isolation
+test('Sprint 3S: Power-based pass charging, trajectory scaling, first-time pass buffer, and Local Versus isolation', () => {
+  assert.equal(PASS_CHARGE_MIN, 0.05);
+  assert.equal(PASS_CHARGE_MAX, 1.0);
+  assert.ok(PASS_CHARGE_RATE >= 0.85 && PASS_CHARGE_RATE <= 1.35, `Expected ~0.8-1.2s full charge, got rate=${PASS_CHARGE_RATE}`);
+  assert.equal(clampPassCharge(-5), PASS_CHARGE_MIN);
+  assert.equal(clampPassCharge(5), PASS_CHARGE_MAX);
+  assert.equal(clampPassCharge(Number.NaN), 0.5);
+
+  // Tap vs medium vs full ground pass speed progression (bounded, never runaway)
+  const tap = { speed: 0, bvy: 0, flightTime: 0 };
+  const med = { speed: 0, bvy: 0, flightTime: 0 };
+  const full = { speed: 0, bvy: 0, flightTime: 0 };
+  const driven = { speed: 0, bvy: 0, flightTime: 0 };
+  computePassTrajectory(tap, 18, 5, 1.0, 'ground', 0.05, false);
+  computePassTrajectory(med, 18, 5, 1.0, 'ground', 0.5, false);
+  computePassTrajectory(full, 18, 5, 1.0, 'ground', 1.0, false);
+  computePassTrajectory(driven, 18, 5, 1.0, 'ground', 0.8, true);
+  assert.ok(tap.speed < med.speed && med.speed < full.speed, `Ground charge curve invalid: ${tap.speed} / ${med.speed} / ${full.speed}`);
+  assert.ok(driven.speed > med.speed && driven.bvy < full.bvy, `Driven pass should be faster and flatter`);
+  assert.ok(full.speed <= 27.2 && driven.speed <= 27.2, 'Pass speed must stay bounded');
+
+  // Aerial cross/lob and lofted through ball scale with charge without flying endlessly
+  const lobLow = { speed: 0, bvy: 0, flightTime: 0 };
+  const lobHigh = { speed: 0, bvy: 0, flightTime: 0 };
+  computePassTrajectory(lobLow, 22, 5, 1.0, 'lob', 0.1, false);
+  computePassTrajectory(lobHigh, 22, 5, 1.0, 'lob', 1.0, false);
+  assert.ok(lobHigh.speed >= lobLow.speed && lobHigh.bvy >= lobLow.bvy && lobHigh.bvy <= 9.6);
+  assert.ok(lobLow.flightTime >= 0.45 && lobHigh.flightTime <= 1.65);
+
+  // Through-ball lead distance grows with charge while respecting pitch bounds
+  const tbShort = { x: 0, z: 0, leadDist: 0, isThroughBall: false };
+  const tbLong = { x: 0, z: 0, leadDist: 0, isThroughBall: false };
+  const runner = { x: 5, z: 0, vx: 6.5, vz: 0 };
+  computeThroughBallTarget(tbShort, { passerX: -5, passerZ: 0, receiver: runner, halfW: 40, halfH: 25, charge: 0.1 });
+  computeThroughBallTarget(tbLong, { passerX: -5, passerZ: 0, receiver: runner, halfW: 40, halfH: 25, charge: 1.0 });
+  assert.ok(tbLong.leadDist > tbShort.leadDist, `Expected longer lead at higher charge: ${tbShort.leadDist} vs ${tbLong.leadDist}`);
+  assert.ok(tbLong.x <= 40 - 1.25 && Math.abs(tbLong.z) <= 25 - 1.15);
+
+  // FC 26 LB+RB+B power shot beats standard/finesse cleanly while staying capped
+  const stdShot = { power: 0, baseLoft: 0 };
+  const finShot = { power: 0, baseLoft: 0 };
+  const pwrShot = { power: 0, baseLoft: 0 };
+  computeShotTrajectory(stdShot, { charge: 0.7, dist: 16, teamSize: 5, goalHeight: 2.65 });
+  computeShotTrajectory(finShot, { charge: 0.7, dist: 16, teamSize: 5, goalHeight: 2.65, isFinesse: true });
+  computeShotTrajectory(pwrShot, { charge: 0.7, dist: 16, teamSize: 5, goalHeight: 2.65, isPower: true });
+  assert.ok(finShot.power < stdShot.power && stdShot.power < pwrShot.power, 'Expected finesse < standard < power');
+  assert.ok(pwrShot.baseLoft < stdShot.baseLoft, 'Power shot should stay flatter');
+
+  // First-time pass buffer preserves charge, type, driven & pass-and-go flags, ticks down, clears on invalid/expiry
+  const homePassBuf = createPassBuffer();
+  const awayPassBuf = createPassBuffer();
+  armPassBuffer(homePassBuf, { passType: 'lob_through', charge: 0.84, isDriven: false, isPassAndGo: false, mx: 1, mz: -0.2 });
+  assert.equal(homePassBuf.active, true);
+  assert.equal(awayPassBuf.active, false, 'Away buffer must stay independent from Home buffer');
+  assert.ok(Math.abs(homePassBuf.charge - 0.84) < 1e-6);
+  assert.equal(stepPassBuffer(homePassBuf, 0.25, true), true);
+  assert.ok(homePassBuf.ttl < FIRST_TIME_PASS_BUFFER_TTL && homePassBuf.ttl > 0);
+  assert.equal(stepPassBuffer(homePassBuf, 0.1, false), false, 'Buffer must clear on turnover/invalid incoming pass');
+  assert.equal(homePassBuf.active, false);
+
+  // Charge tracker resets cleanly
+  const homeCharge = createPassChargeState();
+  const awayCharge = createPassChargeState();
+  homeCharge.activeType = 'through';
+  homeCharge.charge = 0.65;
+  assert.equal(awayCharge.activeType, null);
+  resetPassChargeState(homeCharge);
+  assert.equal(homeCharge.activeType, null);
+  assert.equal(homeCharge.charge, 0);
+});
+
+// Sprint 3S Test 2: FC 26 Classic Xbox controls, removed duplicates, touch hold charging & HUD power bar
+test('Sprint 3S: FC 26 Classic Xbox bindings, power HUD, and touch hold-charge cleanup', () => {
+  const engineSrc = read('src/game/engine.ts');
+  const lvSrc = read('src/game/localVersus.mjs');
+  const touchSrc = read('src/components/TouchControls.tsx');
+  const appSrc = read('src/App.tsx');
+
+  // Local Versus input state includes new FC 26 fields & clears edges safely
+  for (const field of ['passHeld', 'throughHeld', 'lobPassHeld', 'gkRushHeld', 'triggerRunPressed', 'skillMoveType', 'dirSwitchPressed']) {
+    assert.ok(lvSrc.includes(field), `localVersus.mjs missing ${field}`);
+  }
+
+  // FC 26 Xbox actions & removal of duplicate KeyX shoot and Y defensive duplicate switch
+  assert.ok(!engineSrc.includes("(hasHomeBall && this.keys.has('KeyX'))"), 'Legacy KeyX shoot overlap must be removed');
+  assert.ok(!engineSrc.includes("(hasTeamBall && this.keys.has('KeyX'))"), 'Legacy KeyX Versus shoot overlap must be removed');
+  assert.ok(!engineSrc.includes('if (yJust && !lbDown) gpTarget.switchPressed = true;'), 'Duplicate Y defensive switch must be removed');
+  assert.ok(engineSrc.includes('this.gpGkRushHeld = true;'), 'Y hold GK rush must be wired');
+  assert.ok(engineSrc.includes('this.gpLbUsedAsCombo'), 'LB tap vs combo guard required');
+  assert.ok(engineSrc.includes('this.switchPlayerDirectional('), 'RS directional switching required');
+  assert.ok(engineSrc.includes('this.performSkillMove('), 'RS 4-move lightweight skill system required');
+  assert.ok(engineSrc.includes('this.updatePassCharging('), 'Unified Home/Away pass charging required');
+  assert.ok(engineSrc.includes('const isPowerShot = input.lobModifierHeld && input.finesseHeld;'), 'LB+RB+B power shot required');
+  assert.ok(engineSrc.includes('this.homeSecondManPress') && engineSrc.includes('this.awaySecondManPress'), 'RB second-man press required');
+  assert.ok(engineSrc.includes('const maxRushDist = isBigPitch ? 11.5 : 6.5;'), 'GK rush must be bounded');
+
+  // Touch hold-charging props & safe release/cleanup
+  assert.ok(touchSrc.includes('onPassHold') && touchSrc.includes('onThroughHold') && touchSrc.includes('onLobPassHold'));
+  assert.ok(touchSrc.includes('onPointerCancel') && touchSrc.includes('onPointerLeave'));
+  assert.ok(appSrc.includes('setTouchActionHold('));
+  assert.ok(appSrc.includes('hud.chargeValue') && appSrc.includes('hud.awayChargeValue'));
+  assert.ok(appSrc.includes('LB+RB+B Power') && appSrc.includes('RB+A Driven') && appSrc.includes('LB+A Pass+Go'));
+});
+
+// Sprint 3S Test 3: Natural pitch visual refinement & live stadium crowd visible during active play
+test('Sprint 3S: Pitch grass/marking refinement and live crowdGroup separated from outer presentationGroup', () => {
+  const arenaSrc = read('src/game/arena.ts');
+  const texSrc = read('src/game/textures.ts');
+  const engineSrc = read('src/game/engine.ts');
+
+  // Crowd separated into always-visible crowdGroup while outer hills/scenery stay in presentationGroup
+  assert.ok(arenaSrc.includes('crowdGroup: THREE.Group;'));
+  assert.ok(arenaSrc.includes('const crowdGroup = new THREE.Group();'));
+  assert.ok(arenaSrc.includes('for (const m of [crowdMesh, crowdLegsMesh, crowdHeadMesh, crowdHairMesh, crowdArmMesh])') && arenaSrc.includes('crowdGroup.add(m);'));
+  assert.ok(arenaSrc.includes('group.add(crowdGroup);'));
+  assert.ok(engineSrc.includes('if (!this.arena || !this.arena.crowdGroup.visible) return;'));
+  assert.ok(engineSrc.includes('this.updateCrowd(dt, false);'));
+  assert.ok(engineSrc.includes('this.updateCrowd(dt, true);'));
+
+  // Refined grass palette, subtle mowing stripes, goal-area boxes & penalty spots
+  assert.ok(texSrc.includes('const stripes = 14;'));
+  assert.ok(texSrc.includes('gBoxW') && texSrc.includes('gBoxH'), '6-yard goal-area boxes required');
+  assert.ok(texSrc.includes("'rgba(248, 248, 242, 0.92)'"), 'Crisp markings required');
+});
+
+// Sprint 3T Test 1: Configurable Match Duration & Persistence
+test('Sprint 3T: Match duration presets (2/5/10/15/20m), safe clamping, shared clock & offline prefs', () => {
+  assert.deepEqual([...MATCH_DURATION_PRESETS], [120, 300, 600, 900, 1200]);
+  assert.equal(DEFAULT_MATCH_DURATION_SEC, 120);
+  assert.equal(normalizeMatchDuration(120), 120);
+  assert.equal(normalizeMatchDuration(300), 300);
+  assert.equal(normalizeMatchDuration(600), 600);
+  assert.equal(normalizeMatchDuration(900), 900);
+  assert.equal(normalizeMatchDuration(1200), 1200);
+  assert.equal(normalizeMatchDuration(10), 60, 'Minimum duration clamped to 60s');
+  assert.equal(normalizeMatchDuration(9999), 1800, 'Maximum duration clamped to 1800s');
+  assert.equal(normalizeMatchDuration(NaN, 300), 300, 'Invalid NaN falls back cleanly');
+  assert.equal(normalizeMatchDuration(-5, 90), 90, 'Negative falls back cleanly');
+  assert.equal(formatMatchDurationLabel(120), '2m');
+  assert.equal(formatMatchDurationLabel(300), '5m');
+  assert.equal(formatMatchDurationLabel(1200), '20m');
+  assert.equal(formatMatchDurationLabel(90), '1m30');
+
+  const engineSrc = read('src/game/engine.ts');
+  const storageSrc = read('src/game/storage.ts');
+  const appSrc = read('src/App.tsx');
+
+  assert.ok(engineSrc.includes('this.matchDuration = normalizeMatchDuration(config.matchDurationSec, pitchDims.matchDuration);'));
+  assert.ok(engineSrc.includes('this.timeRemaining = this.matchDuration;'));
+  assert.ok(storageSrc.includes("matchPrefs: 'ecss_match_prefs_v1'"));
+  assert.ok(storageSrc.includes('loadMatchPreferences') && storageSrc.includes('saveMatchPreferences'));
+  assert.ok(appSrc.includes('matchDurationSec: matchPrefs.matchDurationSec'));
+  assert.ok(appSrc.includes('MATCH_DURATION_PRESETS.map'));
+});
+
+// Sprint 3T Test 2: Double-Tap Fast Shot Determinism & 20/30/60 FPS Stability
+test('Sprint 3T: Double-tap Fast Shot fires once, respects window/cooldown & FPS parity', () => {
+  const s = createFastShotState();
+  // First tap never triggers fast shot
+  assert.equal(registerShootPressForFastShot(s, 1.0), false);
+  // Second tap within window triggers strictly once
+  assert.equal(registerShootPressForFastShot(s, 1.15), true);
+  assert.equal(s.pendingFast, true);
+  assert.ok(s.cooldown > 0);
+  // Third rapid tap blocked by cooldown (no duplicate impulse)
+  assert.equal(registerShootPressForFastShot(s, 1.22), false);
+
+  // Slow taps outside window never trigger fast shot
+  resetFastShotState(s);
+  assert.equal(registerShootPressForFastShot(s, 2.0), false);
+  assert.equal(registerShootPressForFastShot(s, 2.0 + FAST_SHOT_DOUBLE_TAP_WINDOW + 0.05), false);
+
+  // Cooldown recovery parity across 20 / 30 / 60 FPS
+  for (const fps of [20, 30, 60]) {
+    const dt = 1 / fps;
+    const st = createFastShotState();
+    assert.equal(registerShootPressForFastShot(st, 0.5), false);
+    assert.equal(registerShootPressForFastShot(st, 0.65), true);
+    const steps = Math.ceil((FAST_SHOT_COOLDOWN + 0.05) / dt);
+    for (let i = 0; i < steps; i++) stepFastShotState(st, dt);
+    assert.equal(st.cooldown, 0, `Cooldown must expire cleanly at ${fps} FPS`);
+  }
+
+  // Fast shot power is strong with modest spread penalty vs placed shot
+  assert.ok(FAST_SHOT_POWER_SCALE > 1.05 && FAST_SHOT_POWER_SCALE <= 1.20);
+  assert.ok(FAST_SHOT_SPREAD_MULT > 1.05 && FAST_SHOT_SPREAD_MULT <= 1.40);
+
+  // Engine wires deferred quick-tap release so tap 1 doesn't fire weak kick before tap 2
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('FAST_SHOT_PENDING_RELEASE_SEC'));
+  assert.ok(engineSrc.includes('registerShootPressForFastShot(fastState'));
+  assert.ok(engineSrc.includes('registerShootPressForFastShot(this.homeFastShot'));
+});
+
+// Sprint 3T Test 3: Super Striker Energy Meter Rules & Clamping
+test('Sprint 3T: Super Striker Energy earn rules, zero-reward miss, clamping & team independence', () => {
+  assert.equal(SUPER_ENERGY_RATES.groundPass, 3);
+  assert.equal(SUPER_ENERGY_RATES.throughPass, 5);
+  assert.equal(SUPER_ENERGY_RATES.skillMove, 5);
+  assert.equal(SUPER_ENERGY_RATES.standingTackle, 8);
+  assert.equal(SUPER_ENERGY_RATES.slideTackle, 15);
+  assert.equal(SUPER_ENERGY_RATES.goalScored, 20);
+  assert.equal(SUPER_ENERGY_RATES.missedTackle, 0);
+
+  assert.equal(getSuperEnergyReward('groundPass'), 3);
+  assert.equal(getSuperEnergyReward('throughPass'), 5);
+  assert.equal(getSuperEnergyReward('skillMove'), 5);
+  assert.equal(getSuperEnergyReward('standingTackle'), 8);
+  assert.equal(getSuperEnergyReward('slideTackle'), 15);
+  assert.equal(getSuperEnergyReward('goalScored'), 20);
+  assert.equal(getSuperEnergyReward('missedTackle'), 0);
+
+  let home = 0;
+  let away = 0;
+  home = addSuperEnergy(home, getSuperEnergyReward('groundPass'));
+  home = addSuperEnergy(home, getSuperEnergyReward('throughPass'));
+  home = addSuperEnergy(home, getSuperEnergyReward('skillMove'));
+  home = addSuperEnergy(home, getSuperEnergyReward('standingTackle'));
+  home = addSuperEnergy(home, getSuperEnergyReward('slideTackle'));
+  home = addSuperEnergy(home, getSuperEnergyReward('goalScored'));
+  assert.equal(home, 56);
+  assert.equal(away, 0, 'Away meter must remain completely independent');
+
+  // Clamping & bad inputs
+  assert.equal(addSuperEnergy(95, 20), SUPER_ENERGY_MAX);
+  assert.equal(addSuperEnergy(50, -10), 50);
+  assert.equal(addSuperEnergy(50, NaN), 50);
+  assert.equal(addSuperEnergy(NaN, 10), 10);
+
+  // Consumption strictly requires full meter (100)
+  const denied = consumeSuperEnergy(99);
+  assert.equal(denied.consumed, false);
+  assert.equal(denied.nextEnergy, 99);
+  const ok = consumeSuperEnergy(100);
+  assert.equal(ok.consumed, true);
+  assert.equal(ok.nextEnergy, 0);
+
+  // Engine enforces confirmed events only, pass dedup, AI fairness & restart reset
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('completedPass.energyAwarded = true;'));
+  assert.ok(engineSrc.includes('isHumanControlledTeam(team)'));
+  assert.ok(engineSrc.includes('if (isCleanSlide) {\n              this.awardTeamSuperEnergy(tackler.team, \'slideTackle\');') || engineSrc.includes("this.awardTeamSuperEnergy(tackler.team, 'slideTackle');"));
+  assert.ok(engineSrc.includes('this.homeSuperEnergy = 0;') && engineSrc.includes('this.awaySuperEnergy = 0;'));
+});
+
+// Sprint 3T Test 4: Super Striker Shot Eligibility, Unstoppable GK Bypass, Fireball & Controls
+test('Sprint 3T: Super Striker Shot eligibility, GK bypass isolation, fireball cleanup & ON/OFF toggle', () => {
+  const maxRange5v5 = getSuperShotMaxRange(40.0);
+  assert.ok(maxRange5v5 >= 40 && maxRange5v5 <= 50);
+
+  const base = {
+    enabled: true,
+    energy: 100,
+    hasBall: true,
+    isControlled: true,
+    isKeeper: false,
+    isInPlay: true,
+    distToGoal: 22,
+    maxRange: maxRange5v5,
+    aimDotGoal: 0.85,
+  };
+  assert.equal(canActivateSuperShot(base), true);
+  assert.equal(canActivateSuperShot({ ...base, enabled: false }), false, 'OFF toggle blocks activation');
+  assert.equal(canActivateSuperShot({ ...base, energy: 99 }), false, 'Insufficient energy blocks activation');
+  assert.equal(canActivateSuperShot({ ...base, hasBall: false }), false, 'Must control ball');
+  assert.equal(canActivateSuperShot({ ...base, isControlled: false }), false, 'Must be human-controlled');
+  assert.equal(canActivateSuperShot({ ...base, isKeeper: true }), false, 'Keepers cannot fire Super Shot');
+  assert.equal(canActivateSuperShot({ ...base, isInPlay: false }), false, 'Must be in play');
+  assert.equal(canActivateSuperShot({ ...base, distToGoal: maxRange5v5 + 2 }), false, 'Must be in sensible range');
+  assert.equal(canActivateSuperShot({ ...base, aimDotGoal: -0.5 }), false, 'Must aim toward opponent goal');
+
+  // GK bypass applies ONLY to opposing keeper on the exact active Super Shot id
+  const superHome = { active: true, team: 'home', shotId: 42 };
+  assert.equal(shouldBypassKeeperForSuperShot(superHome, 42, 'away'), true);
+  assert.equal(shouldBypassKeeperForSuperShot(superHome, 42, 'home'), false, 'Never bypass friendly keeper');
+  assert.equal(shouldBypassKeeperForSuperShot(superHome, 43, 'away'), false, 'Never bypass ordinary shot');
+  assert.equal(shouldBypassKeeperForSuperShot({ active: false, team: 'home', shotId: 42 }, 42, 'away'), false);
+
+  // Trajectory stays physically bounded
+  const traj = { power: 34, baseLoft: 5.5 };
+  applySuperShotTrajectory(traj, 2.65, 43.0);
+  assert.ok(traj.power > 34 && traj.power <= 43.0);
+  assert.ok(traj.baseLoft >= 1.4 && traj.baseLoft <= 2.65 * 1.95);
+
+  // Wiring checks: fireball material restore, touch SUPER button, KeyV keyboard, LB+RB+B policy, P1/P2 meters
+  const engineSrc = read('src/game/engine.ts');
+  const touchSrc = read('src/components/TouchControls.tsx');
+  const appSrc = read('src/App.tsx');
+  const lvSrc = read('src/game/localVersus.mjs');
+
+  assert.ok(engineSrc.includes('shouldBypassKeeperForSuperShot(this.activeSuperShot, this.activeShotId, gk.team)'));
+  assert.ok(engineSrc.includes('this.ballMatOrigEmissive') && engineSrc.includes('mat.emissive.copy(this.ballMatOrigEmissive);'));
+  assert.ok(engineSrc.includes("if (code === 'KeyV')"));
+  assert.ok(lvSrc.includes('superShotPressed'));
+  assert.ok(touchSrc.includes('superShotReady') && touchSrc.includes('onSuperShot'));
+  assert.ok(appSrc.includes('Super Striker:') && appSrc.includes('hud.homeSuperEnergy') && appSrc.includes('hud.awaySuperEnergy'));
+  assert.ok(appSrc.includes('SUPER STRIKER') || appSrc.includes('Super Striker'));
 });
 
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

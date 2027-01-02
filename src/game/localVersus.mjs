@@ -20,7 +20,7 @@ export const PITCH_PRESETS = Object.freeze({
   '3v3_street': Object.freeze({ halfW: 13.3, halfH: 8.2, goalHalfWidth: 2.35, goalHeight: 2.05, goalDepth: 1.65, matchDuration: 60 }),
   '3v3_quick': Object.freeze({ halfW: 15.9, halfH: 9.9, goalHalfWidth: 2.75, goalHeight: 2.3, goalDepth: 1.65, matchDuration: 90 }),
   '5v5_street': Object.freeze({ halfW: 16.1, halfH: 10.1, goalHalfWidth: 2.7, goalHeight: 2.15, goalDepth: 1.75, matchDuration: 60 }),
-  '5v5_quick': Object.freeze({ halfW: 25.0, halfH: 15.6, goalHalfWidth: 3.05, goalHeight: 2.4, goalDepth: 1.75, matchDuration: 90 }),
+  '5v5_quick': Object.freeze({ halfW: 40.0, halfH: 25.0, goalHalfWidth: 3.80, goalHeight: 2.65, goalDepth: 2.05, matchDuration: 90 }),
 });
 
 /**
@@ -59,14 +59,14 @@ export function normalizeLocalInputDevice(value, fallback = 'gamepad') {
 }
 
 /**
- * Returns a valid shared Local Versus camera mode ('broadcast' | 'global' | 'side'),
- * defaulting safely to 'broadcast' so Third-Person Follow never favors one human.
+ * Returns a valid camera mode shared across single-player and Local Versus
+ * ('broadcast' | 'follow' | 'global' | 'side'), defaulting safely to 'broadcast'.
  * @param {unknown} value
  * @param {CameraMode} [fallback]
  * @returns {CameraMode}
  */
 export function normalizeLocalVersusCameraMode(value, fallback = 'broadcast') {
-  return value === 'broadcast' || value === 'global' || value === 'side'
+  return value === 'broadcast' || value === 'follow' || value === 'global' || value === 'side'
     ? value
     : fallback;
 }
@@ -100,21 +100,49 @@ export function createEmptyInputState() {
     sprint: false,
     pressHeld: false,
     shootHeld: false,
+    passHeld: false,
+    throughHeld: false,
+    lobPassHeld: false,
+    lobModifierHeld: false,
+    finesseHeld: false,
+    gkRushHeld: false,
     passPressed: false,
+    throughPressed: false,
+    lobPassPressed: false,
+    lobThroughPressed: false,
     switchPressed: false,
+    triggerRunPressed: false,
     skillPressed: false,
+    skillMoveType: 0,
+    skillDirX: 0,
+    skillDirZ: 0,
+    dirSwitchPressed: false,
+    dirSwitchX: 0,
+    dirSwitchZ: 0,
     tacklePressed: false,
     slidePressed: false,
+    superShotPressed: false,
   };
 }
 
 /** Clears only one-shot edge flags (preserves Sprint 3H.1 held inputs). */
 export function clearInputEdges(input) {
   input.passPressed = false;
+  input.throughPressed = false;
+  input.lobPassPressed = false;
+  input.lobThroughPressed = false;
   input.switchPressed = false;
+  input.triggerRunPressed = false;
   input.skillPressed = false;
+  input.skillMoveType = 0;
+  input.skillDirX = 0;
+  input.skillDirZ = 0;
+  input.dirSwitchPressed = false;
+  input.dirSwitchX = 0;
+  input.dirSwitchZ = 0;
   input.tacklePressed = false;
   input.slidePressed = false;
+  input.superShotPressed = false;
   return input;
 }
 
@@ -125,6 +153,12 @@ export function resetInputState(input) {
   input.sprint = false;
   input.pressHeld = false;
   input.shootHeld = false;
+  input.passHeld = false;
+  input.throughHeld = false;
+  input.lobPassHeld = false;
+  input.lobModifierHeld = false;
+  input.finesseHeld = false;
+  input.gkRushHeld = false;
   return clearInputEdges(input);
 }
 
@@ -135,11 +169,28 @@ export function copyInputState(target, source) {
   target.sprint = source.sprint;
   target.pressHeld = source.pressHeld;
   target.shootHeld = source.shootHeld;
+  target.passHeld = Boolean(source.passHeld);
+  target.throughHeld = Boolean(source.throughHeld);
+  target.lobPassHeld = Boolean(source.lobPassHeld);
+  target.lobModifierHeld = Boolean(source.lobModifierHeld);
+  target.finesseHeld = Boolean(source.finesseHeld);
+  target.gkRushHeld = Boolean(source.gkRushHeld);
   target.passPressed = source.passPressed;
+  target.throughPressed = Boolean(source.throughPressed);
+  target.lobPassPressed = Boolean(source.lobPassPressed);
+  target.lobThroughPressed = Boolean(source.lobThroughPressed);
   target.switchPressed = source.switchPressed;
+  target.triggerRunPressed = Boolean(source.triggerRunPressed);
   target.skillPressed = source.skillPressed;
+  target.skillMoveType = source.skillMoveType || 0;
+  target.skillDirX = source.skillDirX || 0;
+  target.skillDirZ = source.skillDirZ || 0;
+  target.dirSwitchPressed = Boolean(source.dirSwitchPressed);
+  target.dirSwitchX = source.dirSwitchX || 0;
+  target.dirSwitchZ = source.dirSwitchZ || 0;
   target.tacklePressed = source.tacklePressed;
   target.slidePressed = source.slidePressed;
+  target.superShotPressed = Boolean(source.superShotPressed);
   return target;
 }
 

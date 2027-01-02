@@ -99,11 +99,12 @@ export function updateCameraTarget(
   const is5v5 = teamSize === 5;
   const zoom = settings.zoom;
   const pitchScale = Math.max(1, halfW / 18.7);
+  const clampedCamScale = Math.min(1.48, pitchScale);
   const baseY = is5v5
-    ? (isStreet ? 13.4 : 15.8 + (pitchScale - 1) * 5.2)
+    ? (isStreet ? 13.4 : 15.8 + (clampedCamScale - 1) * 5.2)
     : (isStreet ? 11.6 : 13.2);
   const baseZ = is5v5
-    ? (isStreet ? 16.4 : 19.6 + (pitchScale - 1) * 6.0)
+    ? (isStreet ? 16.4 : 19.6 + (clampedCamScale - 1) * 6.0)
     : (isStreet ? 14.2 : 16.0);
 
   // True behind-player Third-Person Follow camera (stable pitch, never ground-dives)

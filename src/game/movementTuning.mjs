@@ -33,9 +33,13 @@ export function getControlledMoveSpeed(
   jockeyMult,
   receptionSpeedCap,
   turnSeverity,
+  agilityMult = 1,
 ) {
   const sprintMult = isSprinting ? 1.36 : 1;
-  const sprintTurnMult = isSprinting ? 1 - Math.max(0, Math.min(1, turnSeverity)) * 0.08 : 1;
+  // Higher agility trims sprint turn penalty modestly; lower agility keeps slightly heavier turns
+  const clampedTurn = Math.max(0, Math.min(1, turnSeverity));
+  const turnPenalty = 0.08 * Math.max(0.65, Math.min(1.25, 2 - agilityMult));
+  const sprintTurnMult = isSprinting ? 1 - clampedTurn * turnPenalty : 1;
   return baseSpeed * sprintMult * recoveryMult * jockeyMult * receptionSpeedCap * sprintTurnMult * (hasBall ? 0.92 : 1);
 }
 
@@ -49,18 +53,21 @@ export function getMovementAccelerationLambda(
   isRecovering,
   isReversing,
   turnSeverity,
+  accelMult = 1,
+  agilityMult = 1,
 ) {
+  const turnScale = Math.max(0.70, Math.min(1.25, 2 - agilityMult));
   if (!isAI && (isJockeying || isPassReceiver)) {
-    return (isReversing ? 21 : 17) * (isRecovering ? 0.58 : 1);
+    return (isReversing ? 21 : 17) * (isRecovering ? 0.58 : 1) * accelMult;
   }
   if (isAI) {
-    const base = isRecovering ? 7 : 12;
-    return isPassReceiver ? base : base * (1 - Math.max(0, Math.min(1, turnSeverity)) * 0.12);
+    const base = (isRecovering ? 7 : 12) * accelMult;
+    return isPassReceiver ? base : base * (1 - Math.max(0, Math.min(1, turnSeverity)) * 0.12 * turnScale);
   }
 
-  let lambda = isSprinting ? 10.5 : hasBall ? 12.5 : 13.2;
+  let lambda = (isSprinting ? 10.5 : hasBall ? 12.5 : 13.2) * accelMult;
   if (isRecovering) lambda *= 0.58;
-  lambda *= 1 - Math.max(0, Math.min(1, turnSeverity)) * 0.25;
+  lambda *= 1 - Math.max(0, Math.min(1, turnSeverity)) * 0.25 * turnScale;
   return lambda;
 }
 
@@ -92,13 +99,13 @@ export function getDribbleLead(speed, isStreet, isCutBack) {
   return isCutBack ? Math.max(0.38, lead - 0.08) : lead;
 }
 
-export function getDribbleTetherLambda(speed) {
+export function getDribbleTetherLambda(speed, dribbleMult = 1) {
   if (speed <= 7.35) {
     const t = Math.max(0, Math.min(1, speed / 7.35));
-    return 17.5 + (14.0 - 17.5) * t;
+    return (17.5 + (14.0 - 17.5) * t) * dribbleMult;
   }
   const t = Math.max(0, Math.min(1, (speed - 7.35) / (10.0 - 7.35)));
-  return 14.0 + (10.5 - 14.0) * t;
+  return (14.0 + (10.5 - 14.0) * t) * dribbleMult;
 }
 
 /**
@@ -124,6 +131,7 @@ export function computeFirstTouch(
   playerVx,
   playerVz,
   playerFacing,
+  ballControlScale = 1,
 ) {
   const inSpeed = Math.hypot(bvx, bvz);
   if (inSpeed <= 4.2) {
@@ -184,11 +192,17 @@ export function computeFirstTouch(
     dirX = ballDirX * 0.14 + moveDirX * 0.86;
     dirZ = ballDirZ * 0.14 + moveDirZ * 0.86;
   }
+  // Higher ball control cushions difficult traps slightly closer & recovers marginally faster (never magnetic)
+  const ctrl = Math.max(0.84, Math.min(1.16, Number.isFinite(ballControlScale) ? ballControlScale : 1));
+  const cushionScale = isDifficult ? Math.max(0.76, Math.min(1.24, 1 / ctrl)) : Math.max(0.88, Math.min(1.12, 1 + (1 - ctrl) * 0.65));
+  const finalCushion = Math.max(0.28, Math.min(1.12, cushionDist * cushionScale));
+  const finalDuration = Math.max(0.09, Math.min(0.32, duration * Math.max(0.85, Math.min(1.16, 1 + (1 - ctrl) * 0.72))));
+
   const dLen = Math.hypot(dirX, dirZ) || 1;
-  out.offX = (dirX / dLen) * cushionDist;
-  out.offZ = (dirZ / dLen) * cushionDist;
-  out.duration = duration;
-  out.cushionDist = cushionDist;
+  out.offX = (dirX / dLen) * finalCushion;
+  out.offZ = (dirZ / dLen) * finalCushion;
+  out.duration = finalDuration;
+  out.cushionDist = finalCushion;
   out.isDifficult = isDifficult;
   return out;
 }

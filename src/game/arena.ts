@@ -6,9 +6,17 @@ export interface ArenaBuild {
   leftNet: THREE.Mesh;
   rightNet: THREE.Mesh;
   crowdMesh: THREE.InstancedMesh;
+  crowdLegsMesh: THREE.InstancedMesh;
+  crowdHeadMesh: THREE.InstancedMesh;
+  crowdHairMesh: THREE.InstancedMesh;
+  crowdArmMesh: THREE.InstancedMesh;
   crowdBasePositions: Float32Array;
+  crowdYaws: Float32Array;
+  crowdScales: Float32Array;
+  crowdPhases: Float32Array;
   crowdCount: number;
   rainPoints: THREE.Points;
+  crowdGroup: THREE.Group;
   presentationGroup: THREE.Group;
   dispose: () => void;
 }
@@ -33,11 +41,14 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   };
 
   const group = new THREE.Group();
+  const crowdGroup = new THREE.Group();
   const presentationGroup = new THREE.Group();
+  group.add(crowdGroup);
   group.add(presentationGroup);
 
-  // 1. Extended dusk surrounding ground (never a floating box in a void!)
-  const surroundGeo = track(new THREE.CircleGeometry(140, 48));
+  // 1. Extended dusk surrounding ground (always extends well beyond the pitch and hills)
+  const surroundRadius = Math.max(185, halfW * 3.8 + halfH * 2.2);
+  const surroundGeo = track(new THREE.CircleGeometry(surroundRadius, 48));
   const surroundMat = track(
     new THREE.MeshStandardMaterial({
       color: '#111514',
@@ -85,6 +96,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   group.add(pitch);
 
   // 3. Distant Eastern Cape hillside silhouettes & warm town house lights
+  // Positioned dynamically relative to halfW/halfH so hills NEVER clip into the pitch, goals, or stands
   const hillMat = track(
     new THREE.MeshStandardMaterial({
       color: '#0e131b',
@@ -92,16 +104,19 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
       metalness: 0,
     }),
   );
-  const hillPositions: Array<[number, number, number, number, number]> = [
-    [-46, -6, -54, 34, 18],
-    [0, -8, -68, 46, 24],
-    [52, -6, -50, 36, 17],
-    [-68, -7, -12, 28, 13],
-    [68, -7, -14, 30, 14],
-    [-38, -8, 60, 34, 13],
-    [40, -8, 62, 34, 14],
+  const hillDefs: Array<[number, number, number, number, number]> = [
+    // Far north ridge strictly behind the north grandstand canopy (inner Z edge <= -(halfH + 22))
+    [-(halfW + 34), -6, -(halfH + 54), 34, 18],
+    [0, -8, -(halfH + 66), Math.max(46, halfW * 1.15), 25],
+    [halfW + 36, -6, -(halfH + 52), 34, 18],
+    // West & east hills pushed well beyond goals, end stands & floodlight towers (inner |X| >= halfW + 22)
+    [-(halfW + 64), -7, -10, 28, 14],
+    [halfW + 64, -7, -12, 28, 15],
+    // Distant south hills strictly behind the Broadcast camera
+    [-(halfW + 20), -8, halfH + 64, 34, 13],
+    [halfW + 22, -8, halfH + 66, 34, 14],
   ];
-  hillPositions.forEach(([x, y, z, rad, ht]) => {
+  hillDefs.forEach(([x, y, z, rad, ht]) => {
     const geo = track(new THREE.SphereGeometry(rad, 16, 12));
     geo.scale(1.4, ht / rad, 0.9);
     const mesh = new THREE.Mesh(geo, hillMat);
@@ -109,7 +124,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     presentationGroup.add(mesh);
   });
 
-  // Distant twinkling township house lights via InstancedMesh
+  // Distant twinkling township house lights via InstancedMesh (strictly behind north grandstand)
   const houseLightCount = 95;
   const hGeo = track(new THREE.BoxGeometry(0.65, 0.4, 0.4));
   const hMat = track(new THREE.MeshBasicMaterial({ color: '#ffcf70' }));
@@ -117,11 +132,10 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
   for (let i = 0; i < houseLightCount; i++) {
-    const angle = Math.PI * 0.1 + Math.random() * Math.PI * 0.8; // mainly behind far side
-    const dist = 36 + Math.random() * 26;
-    const x = Math.cos(angle) * dist * 1.18;
-    const z = -Math.sin(angle) * dist - 4;
-    const y = 1.6 + Math.random() * 7.5;
+    const tSpread = Math.random() * 2 - 1;
+    const x = tSpread * (halfW + 46);
+    const z = -(halfH + 28 + Math.random() * 34);
+    const y = 3.2 + Math.random() * 10.5;
     dummy.position.set(x, y, z);
     dummy.scale.setScalar(0.7 + Math.random() * 0.8);
     dummy.updateMatrix();
@@ -359,7 +373,7 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     );
     tier.position.set(0, (0.9 + t * 0.85) / 2, -(halfH + 2.8 + t * 1.9));
     tier.receiveShadow = true;
-    presentationGroup.add(tier);
+    crowdGroup.add(tier);
   }
   // Grandstand overhanging canopy + warm amber LED fascia ribbon
   const canopy = new THREE.Mesh(
@@ -377,6 +391,16 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
   ribbon.position.set(0, 7.18, -(halfH + 1.25));
   presentationGroup.add(ribbon);
 
+  // Structural rear support columns grounding the north grandstand canopy
+  const colCount = halfW > 30 ? 7 : 5;
+  const colGeo = track(new THREE.BoxGeometry(0.32, 7.8, 0.32));
+  for (let c = 0; c < colCount; c++) {
+    const u = (c / (colCount - 1)) * 2 - 1;
+    const col = new THREE.Mesh(colGeo, steelMat);
+    col.position.set(u * (halfW + 3.6), 3.9, -(halfH + 9.45));
+    presentationGroup.add(col);
+  }
+
   // Low side stands behind left and right goals
   ([-1, 1] as const).forEach((sx) => {
     for (let t = 0; t < 2; t++) {
@@ -385,65 +409,182 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
         standMat,
       );
       endTier.position.set(sx * (halfW + 3.4 + t * 1.7), (0.85 + t * 0.8) / 2, 0);
-      presentationGroup.add(endTier);
+      crowdGroup.add(endTier);
     }
   });
 
-  // Spectators (colorful joyful crowd silhouettes!)
-  const crowdColors = ['#f2b72c', '#e04f3e', '#2f80ed', '#22c55e', '#f6f4ee', '#fb923c', '#a855f7'];
-  const crowdCount = 240;
-  const specGeo = track(new THREE.CylinderGeometry(0.2, 0.26, 0.92, 6));
-  const specMat = track(
-    new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.8,
-      metalness: 0.05,
-    }),
-  );
-  const crowdMesh = new THREE.InstancedMesh(specGeo, specMat, crowdCount);
-  const crowdBasePositions = new Float32Array(crowdCount * 3);
+  // Proper multi-part stylized stadium fans (5 instanced draw calls total, grounded flush on tiers!)
+  const jerseyColors = [
+    '#f2b72c', '#e04f3e', '#2f80ed', '#22c55e', '#f6f4ee',
+    '#fb923c', '#a855f7', '#38bdf8', '#14b8a6', '#be123c',
+  ];
+  const pantsColors = ['#181c24', '#1f2937', '#272c38', '#334155', '#3b332b'];
+  const skinColors = ['#4a2e1e', '#6b442a', '#8c5a37', '#b47b52', '#d2a27d', '#5c3824'];
+  const hairCapColors = ['#141212', '#261a14', '#1f2937', '#f2b72c', '#e04f3e', '#f6f4ee', '#2f80ed'];
 
-  let idx = 0;
-  // North stand crowd (180)
-  for (let i = 0; i < 180 && idx < crowdCount; i++) {
-    const tier = i % 4;
-    const x = (Math.random() * 2 - 1) * (halfW + 3.1);
-    const z = -(halfH + 2.75 + tier * 1.9 + (Math.random() - 0.5) * 0.5);
-    const y = 1.35 + tier * 0.85;
-    crowdBasePositions[idx * 3] = x;
-    crowdBasePositions[idx * 3 + 1] = y;
-    crowdBasePositions[idx * 3 + 2] = z;
-    dummy.position.set(x, y, z);
-    dummy.scale.set(0.9 + Math.random() * 0.25, 0.88 + Math.random() * 0.26, 0.9 + Math.random() * 0.25);
-    dummy.rotation.set(0, Math.random() * Math.PI, 0);
-    dummy.updateMatrix();
-    crowdMesh.setMatrixAt(idx, dummy.matrix);
-    cTmp.set(crowdColors[Math.floor(Math.random() * crowdColors.length)]);
-    crowdMesh.setColorAt(idx, cTmp);
-    idx++;
+  // Scale fan density with stadium size while staying lightweight on Android (Galaxy A13)
+  const northCols = Math.min(82, Math.max(36, Math.round((halfW * 2 + 5.6) / 1.05)));
+  const endColsPerSide = Math.min(24, Math.max(12, Math.round((halfH * 1.62) / 1.25)));
+  const crowdSlots: Array<{ x: number; y: number; z: number; yaw: number; scale: number; phase: number }> = [];
+
+  // Staggered rows across all 4 north grandstand tiers with natural aisle gaps
+  for (let tier = 0; tier < 4; tier++) {
+    const tierTopY = 0.9 + tier * 0.85;
+    const baseZ = -(halfH + 2.7 + tier * 1.9);
+    const widthSpan = halfW + 3.4;
+    for (let col = 0; col < northCols; col++) {
+      // Narrow vertical concrete aisles every ~15 seats & occasional natural gap
+      if (col > 4 && col < northCols - 4 && col % 18 === 0) continue;
+      if (Math.random() < 0.08) continue;
+      const u = ((col + (tier % 2) * 0.45) / northCols) * 2 - 1;
+      const x = u * widthSpan + (Math.random() - 0.5) * 0.24;
+      const z = baseZ + (Math.random() - 0.5) * 0.42;
+      const yaw = Math.atan2(-x, -z) + (Math.random() - 0.5) * 0.22;
+      crowdSlots.push({
+        x,
+        y: tierTopY,
+        z,
+        yaw,
+        scale: 0.90 + Math.random() * 0.20,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
   }
-  // End stand crowd (60)
-  for (let i = 0; i < 60 && idx < crowdCount; i++) {
-    const sx = i % 2 === 0 ? -1 : 1;
-    const tier = Math.floor(i / 2) % 2;
-    const x = sx * (halfW + 3.3 + tier * 1.7);
-    const z = (Math.random() * 2 - 1) * (halfH * 0.82);
-    const y = 1.3 + tier * 0.8;
-    crowdBasePositions[idx * 3] = x;
-    crowdBasePositions[idx * 3 + 1] = y;
-    crowdBasePositions[idx * 3 + 2] = z;
-    dummy.position.set(x, y, z);
-    dummy.scale.set(0.92, 0.9 + Math.random() * 0.24, 0.92);
+
+  // Packed supporters behind both left and right goals
+  ([-1, 1] as const).forEach((sx) => {
+    for (let tier = 0; tier < 2; tier++) {
+      const tierTopY = 0.85 + tier * 0.8;
+      const baseX = sx * (halfW + 3.4 + tier * 1.7);
+      const zSpan = halfH * 0.80;
+      for (let col = 0; col < endColsPerSide; col++) {
+        if (Math.random() < 0.12) continue;
+        const u = ((col + (tier % 2) * 0.4) / endColsPerSide) * 2 - 1;
+        const z = u * zSpan + (Math.random() - 0.5) * 0.26;
+        const x = baseX + (Math.random() - 0.5) * 0.30;
+        const yaw = Math.atan2(-x, -z) + (Math.random() - 0.5) * 0.22;
+        crowdSlots.push({
+          x,
+          y: tierTopY,
+          z,
+          yaw,
+          scale: 0.90 + Math.random() * 0.20,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+  });
+
+  const crowdCount = crowdSlots.length;
+
+  // 1) Rounded shoulder/jersey torso (LatheGeometry, origin at bottom of torso y=0.36..0.90)
+  const torsoProfile = [
+    new THREE.Vector2(0.0, 0.36),
+    new THREE.Vector2(0.17, 0.37),
+    new THREE.Vector2(0.19, 0.48),
+    new THREE.Vector2(0.24, 0.72),
+    new THREE.Vector2(0.25, 0.83),
+    new THREE.Vector2(0.16, 0.89),
+    new THREE.Vector2(0.07, 0.91),
+    new THREE.Vector2(0.0, 0.91),
+  ];
+  const torsoGeo = track(new THREE.LatheGeometry(torsoProfile, 8));
+  torsoGeo.scale(1.06, 1.0, 0.66);
+  const torsoMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82, metalness: 0.04 }));
+  const crowdMesh = new THREE.InstancedMesh(torsoGeo, torsoMat, crowdCount);
+
+  // 2) Grounded legs/trousers block (y = 0.0 .. 0.39 flush on concrete tier)
+  const legsGeo = track(new THREE.BoxGeometry(0.30, 0.39, 0.20));
+  legsGeo.translate(0, 0.195, 0);
+  const legsMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.90, metalness: 0.02 }));
+  const crowdLegsMesh = new THREE.InstancedMesh(legsGeo, legsMat, crowdCount);
+
+  // 3) Smooth head (y centered at 1.05, resting naturally on neck/collar)
+  const headGeo = track(new THREE.SphereGeometry(0.142, 8, 6));
+  headGeo.translate(0, 1.05, 0);
+  const headMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.04 }));
+  const crowdHeadMesh = new THREE.InstancedMesh(headGeo, headMat, crowdCount);
+
+  // 4) Hair / Cap / Beanie dome perched naturally atop head
+  const hairGeo = track(new THREE.SphereGeometry(0.152, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.58));
+  hairGeo.translate(0, 1.068, -0.008);
+  const hairMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, metalness: 0.05 }));
+  const crowdHairMesh = new THREE.InstancedMesh(hairGeo, hairMat, crowdCount);
+
+  // 5) Paired cheering arms (2 instances per spectator: left + right arm, origin at shoulder socket)
+  const armGeo = track(new THREE.CylinderGeometry(0.046, 0.058, 0.42, 5));
+  armGeo.translate(0, -0.17, 0);
+  const armMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.80, metalness: 0.04 }));
+  const crowdArmMesh = new THREE.InstancedMesh(armGeo, armMat, crowdCount * 2);
+
+  const crowdBasePositions = new Float32Array(crowdCount * 3);
+  const crowdYaws = new Float32Array(crowdCount);
+  const crowdScales = new Float32Array(crowdCount);
+  const crowdPhases = new Float32Array(crowdCount);
+  const armColor = new THREE.Color();
+
+  for (let i = 0; i < crowdCount; i++) {
+    const slot = crowdSlots[i];
+    crowdBasePositions[i * 3] = slot.x;
+    crowdBasePositions[i * 3 + 1] = slot.y;
+    crowdBasePositions[i * 3 + 2] = slot.z;
+    crowdYaws[i] = slot.yaw;
+    crowdScales[i] = slot.scale;
+    crowdPhases[i] = slot.phase;
+
+    dummy.position.set(slot.x, slot.y, slot.z);
+    dummy.rotation.set(0, slot.yaw, 0);
+    dummy.scale.setScalar(slot.scale);
     dummy.updateMatrix();
-    crowdMesh.setMatrixAt(idx, dummy.matrix);
-    cTmp.set(crowdColors[Math.floor(Math.random() * crowdColors.length)]);
-    crowdMesh.setColorAt(idx, cTmp);
-    idx++;
+
+    crowdMesh.setMatrixAt(i, dummy.matrix);
+    crowdLegsMesh.setMatrixAt(i, dummy.matrix);
+    crowdHeadMesh.setMatrixAt(i, dummy.matrix);
+    crowdHairMesh.setMatrixAt(i, dummy.matrix);
+
+    const jColor = jerseyColors[Math.floor(Math.random() * jerseyColors.length)];
+    cTmp.set(jColor);
+    crowdMesh.setColorAt(i, cTmp);
+    armColor.copy(cTmp);
+
+    cTmp.set(pantsColors[Math.floor(Math.random() * pantsColors.length)]);
+    crowdLegsMesh.setColorAt(i, cTmp);
+
+    cTmp.set(skinColors[Math.floor(Math.random() * skinColors.length)]);
+    crowdHeadMesh.setColorAt(i, cTmp);
+
+    // 70% dark natural hair, 30% club-colored cap/beanie/bucket hat
+    const capRoll = Math.random();
+    if (capRoll < 0.70) {
+      cTmp.set(hairCapColors[Math.floor(Math.random() * 3)]);
+    } else {
+      cTmp.set(hairCapColors[3 + Math.floor(Math.random() * (hairCapColors.length - 3))]);
+    }
+    crowdHairMesh.setColorAt(i, cTmp);
+
+    // Initial resting arm stance for both left & right shoulders
+    const cosY = Math.cos(slot.yaw);
+    const sinY = Math.sin(slot.yaw);
+    const shOff = 0.25 * slot.scale;
+    const shY = slot.y + 0.80 * slot.scale;
+    for (let s = 0; s < 2; s++) {
+      const side = s === 0 ? -1 : 1;
+      dummy.position.set(slot.x + side * cosY * shOff, shY, slot.z - side * sinY * shOff);
+      dummy.rotation.set(0, slot.yaw, side * 0.22);
+      dummy.scale.setScalar(slot.scale);
+      dummy.updateMatrix();
+      crowdArmMesh.setMatrixAt(i * 2 + s, dummy.matrix);
+      crowdArmMesh.setColorAt(i * 2 + s, armColor);
+    }
   }
-  crowdMesh.instanceMatrix.needsUpdate = true;
-  if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
-  crowdMesh.computeBoundingSphere();
-  presentationGroup.add(crowdMesh);
+
+  for (const m of [crowdMesh, crowdLegsMesh, crowdHeadMesh, crowdHairMesh, crowdArmMesh]) {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.frustumCulled = false;
+    m.computeBoundingSphere();
+    crowdGroup.add(m);
+  }
 
   // 7. Four Iconic Floodlight Towers
   const bulbMat = track(
@@ -537,9 +678,17 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     leftNet,
     rightNet,
     crowdMesh,
+    crowdLegsMesh,
+    crowdHeadMesh,
+    crowdHairMesh,
+    crowdArmMesh,
     crowdBasePositions,
+    crowdYaws,
+    crowdScales,
+    crowdPhases,
     crowdCount,
     rainPoints,
+    crowdGroup,
     presentationGroup,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
