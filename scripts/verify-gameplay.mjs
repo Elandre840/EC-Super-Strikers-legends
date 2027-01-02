@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getPlayerVisualProfile, getRunningElbowFlex } from '../src/game/playerAppearance.mjs';
 import {
   calculateGoalkeeperSaveProbability,
   claimGoalkeeperSaveDecision,
@@ -3106,6 +3107,43 @@ test('Sprint 3U: manual normal shots can miss, while power and elevation remain 
   assert.ok(engineSourceForSprint3U().includes('this.isHumanControlledPlayer(shooter)'), 'Manual aim applies to controlled players, preserving AI aim assistance');
   assert.ok(engineSourceForSprint3U().includes('defenderPressure: THREE.MathUtils.clamp('));
   assert.ok(engineSourceForSprint3U().includes('isFirstTime: shooter.firstTouchTimer > 0'));
+});
+
+test('Sprint 3V: player appearance is deterministic, bounded, attribute-aware, and shared across modes', () => {
+  const attributes = { strength: 88, pace: 82 };
+  const profile = getPlayerVisualProfile('stable-player-17', attributes);
+  assert.deepEqual(profile, getPlayerVisualProfile('stable-player-17', attributes), 'Saved player identity keeps its visual profile across matches');
+  assert.notDeepEqual(profile, getPlayerVisualProfile('stable-player-18', attributes), 'Different identities receive stable visual variation');
+  assert.ok(profile.height >= 0.975 && profile.height <= 1.025);
+  assert.ok(profile.shoulder >= 0.94 && profile.shoulder <= 1.06);
+  assert.ok(profile.leg >= 0.96 && profile.leg <= 1.04);
+  assert.ok(profile.hairstyle >= 0 && profile.hairstyle <= 5);
+  assert.ok(profile.face >= 0 && profile.face <= 2);
+  assert.ok(getPlayerVisualProfile('same-id', { strength: 90 }).shoulder > getPlayerVisualProfile('same-id', { strength: 40 }).shoulder);
+
+  const playerModel = read('src/game/playerModel.ts');
+  const engine = read('src/game/engine.ts');
+  assert.ok(playerModel.includes('new THREE.Mesh(SHARED.torso, jerseyMat)'), 'Player rigs use shared torso geometry');
+  assert.ok(playerModel.includes('new THREE.Mesh(SHARED.sphere, skinMat)'), 'Head geometry is reused while face meshes remain lightweight');
+  assert.ok(playerModel.includes("opts.detailLevel !== 'low'"), 'Low graphics profile skips small facial detail');
+  assert.ok(playerModel.includes('createJerseyTexture(opts.primaryHex, opts.secondaryHex, opts.jerseyNumber)'), 'Team colors and shirt numbers stay tied to the original identity');
+  assert.ok(engine.includes('playerId: id') && engine.includes('detailLevel: this.graphicsConfig.profile'));
+  assert.ok(engine.includes('createPlayerRig({'), 'Single Player and Local Versus use the same rig factory');
+  assert.ok(engine.includes('leftForearmPivot') && engine.includes('keeper.rig.body.rotation.x = -0.78 * progress'), 'Keeper impact and procedural animation keep using rig pivots');
+});
+
+test('Sprint 3V: elbow flex follows animation poses without changing gameplay state', () => {
+  const relaxed = getRunningElbowFlex(0.1, false, false);
+  const sprint = getRunningElbowFlex(0.1, true, false);
+  const dribble = getRunningElbowFlex(0.1, false, true);
+  assert.ok(relaxed >= 0.28 && relaxed <= 0.9);
+  assert.ok(sprint > relaxed && dribble < sprint);
+  const engine = read('src/game/engine.ts');
+  const anim = read('src/game/locomotionAnim.mjs');
+  assert.ok(engine.includes('p.rig.leftForearmPivot.rotation.x = dampAnimValue('));
+  assert.ok(engine.includes('p.rig.rightForearmPivot.rotation.x = dampAnimValue('));
+  assert.ok(anim.includes('computeLocomotionPose'), 'Existing visual-only locomotion state remains authoritative');
+  assert.ok(engine.includes('private ballRadius = 0.23') && engine.includes('this.ballRadius'), 'Existing collision and ball-radius code remains in the engine');
 });
 
 function engineSourceForSprint3U() {

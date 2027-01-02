@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { buildQonceArena, ArenaBuild } from './arena';
 import { createPlayerRig, PlayerRig } from './playerModel';
+import { getRunningElbowFlex } from './playerAppearance.mjs';
 import { soundEngine } from './sound';
 import { createBallTexture, createContactShadowTexture } from './textures';
 import { beginKeeperImpact, stepKeeperImpact } from './keeperImpactPhysics.mjs';
@@ -1102,6 +1103,9 @@ export class StreetFootballEngine {
         isUserHero: isHero,
         isKeeper: role === 'keeper',
         contactShadowTex: this.contactShadowTex,
+        playerId: id,
+        attributes: appearance?.attributes || (isHero ? config.profile.attributes : undefined),
+        detailLevel: this.graphicsConfig.profile,
       });
       rig.root.position.set(homeX, 0, homeZ);
       this.scene.add(rig.root);
@@ -6035,6 +6039,18 @@ export class StreetFootballEngine {
         p.rig.rightArmPivot.rotation.x = dampAnimValue(p.rig.rightArmPivot.rotation.x, _animPoseOut.rightArmX, lam, dt);
         p.rig.leftArmPivot.rotation.z = dampAnimValue(p.rig.leftArmPivot.rotation.z, _animPoseOut.leftArmZ, lam, dt);
         p.rig.rightArmPivot.rotation.z = dampAnimValue(p.rig.rightArmPivot.rotation.z, _animPoseOut.rightArmZ, lam, dt);
+        p.rig.leftForearmPivot.rotation.x = dampAnimValue(
+          p.rig.leftForearmPivot.rotation.x,
+          getRunningElbowFlex(_animPoseOut.leftArmX, speed >= 8, hasBall),
+          lam,
+          dt,
+        );
+        p.rig.rightForearmPivot.rotation.x = dampAnimValue(
+          p.rig.rightForearmPivot.rotation.x,
+          getRunningElbowFlex(_animPoseOut.rightArmX, speed >= 8, hasBall),
+          lam,
+          dt,
+        );
       }
 
       p.rig.selectionRing.visible = isControlled;
