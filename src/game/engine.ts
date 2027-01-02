@@ -742,6 +742,7 @@ export class StreetFootballEngine {
   private crowdAnimTimer = 0;
   private crowdUpdateAccum = 1;
   private crowdLastExcited = false;
+  private powerGoalCrowdShockTimer = 0;
   private rainUpdateAccum = 0;
   private lastWoodworkSound = 0;
 
@@ -1160,7 +1161,7 @@ export class StreetFootballEngine {
         gkDiveType: 'none',
         keeperHoldTimer: 0,
         powerShotKnockbackTimer: 0,
-        powerShotKnockbackDuration: 0.72,
+        powerShotKnockbackDuration: 1.65,
         powerShotKnockbackStartX: homeX,
         powerShotKnockbackDirection: 1,
         superShotFlinchTimer: 0,
@@ -1875,10 +1876,11 @@ export class StreetFootballEngine {
           p.rig.body.position.y = Math.abs(Math.sin(p.walkPhase)) * 0.28;
         }
       });
-      this.updateCrowd(dt, true);
+      this.updateCrowd(dt, true, this.powerGoalCrowdShockTimer > 0);
+      this.powerGoalCrowdShockTimer = Math.max(0, this.powerGoalCrowdShockTimer - realDt);
       this.updateVisuals(dt);
       this.updateSuperShotKeeperFlinch(realDt);
-      this.updatePowerShotKeeperKnockback(dt);
+      this.updatePowerShotKeeperKnockback(realDt);
       this.updateCamera(dt, realDt);
       if (this.phaseTimer <= 0) {
         if (this.timeRemaining <= 0) {
@@ -5703,7 +5705,10 @@ export class StreetFootballEngine {
     this.phase = 'goal';
     this.phaseTimer = 2.4;
     this.goalTeam = scoringTeam;
-    if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);
+    if (wasPowerShotGoal) {
+      this.startPowerShotKeeperKnockback(scoringTeam);
+      this.powerGoalCrowdShockTimer = 1.35;
+    }
     this.awardTeamSuperEnergy(scoringTeam, 'goalScored');
     if (scoringTeam === 'home') {
       this.recordPendingShotOnTarget(false);
@@ -6093,7 +6098,7 @@ export class StreetFootballEngine {
     }
   }
 
-  private updateCrowd(dt: number, excited: boolean) {
+  private updateCrowd(dt: number, excited: boolean, shocked = false) {
     if (!this.arena || !this.arena.crowdGroup.visible) return;
     this.crowdAnimTimer += dt * (excited ? 9.5 : 2.1);
     this.crowdUpdateAccum += dt;
@@ -6127,7 +6132,8 @@ export class StreetFootballEngine {
       const sc = crowdScales[i];
       const phase = crowdPhases[i];
       const wave = Math.sin(this.crowdAnimTimer + phase);
-      const jump = Math.abs(wave) * amp;
+      const shockedFan = shocked && Math.sin(phase * 12.9898) > 0.05;
+      const jump = Math.abs(wave) * amp * (shockedFan ? 0.12 : 1);
 
       _dummy.position.set(bx, by + jump, bz);
       _dummy.rotation.set(0, yaw, 0);
@@ -6143,7 +6149,9 @@ export class StreetFootballEngine {
       const sinY = Math.sin(yaw);
       const shOff = 0.25 * sc;
       const shY = by + jump + 0.80 * sc;
-      const armLift = excited ? 2.55 + Math.sin(this.crowdAnimTimer * 1.6 + phase) * 0.35 : 0.20 + Math.abs(wave) * 0.14;
+      const armLift = shockedFan
+        ? 0.92 + Math.sin(this.crowdAnimTimer * 0.7 + phase) * 0.08
+        : excited ? 2.55 + Math.sin(this.crowdAnimTimer * 1.6 + phase) * 0.35 : 0.20 + Math.abs(wave) * 0.14;
       for (let s = 0; s < 2; s++) {
         const side = s === 0 ? -1 : 1;
         _dummy.position.set(bx + side * cosY * shOff, shY, bz - side * sinY * shOff);

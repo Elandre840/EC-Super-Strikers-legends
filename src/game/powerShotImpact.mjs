@@ -21,7 +21,10 @@ export function getPowerShotKeeperTargetX(halfW, goalDepth, scoringTeam) {
 export function getPowerShotImpactProgress(remaining, duration) {
   if (!Number.isFinite(duration) || duration <= 0) return 1;
   const linear = clamp01(1 - remaining / duration);
-  return 1 - (1 - linear) ** 3;
+  // Hold the keeper at the chest impact briefly, then ease into the netward flight.
+  if (linear <= 0.18) return 0;
+  const flight = clamp01((linear - 0.18) / 0.82);
+  return flight * flight * (3 - 2 * flight);
 }
 
 export function getPowerShotImpactFov(baseFov, zoomAmount) {

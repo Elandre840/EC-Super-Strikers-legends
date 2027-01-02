@@ -2792,7 +2792,7 @@ test('Sprint 3S: Pitch grass/marking refinement and live crowdGroup separated fr
   assert.ok(arenaSrc.includes('group.add(crowdGroup);'));
   assert.ok(engineSrc.includes('if (!this.arena || !this.arena.crowdGroup.visible) return;'));
   assert.ok(engineSrc.includes('this.updateCrowd(dt, false);'));
-  assert.ok(engineSrc.includes('this.updateCrowd(dt, true);'));
+  assert.ok(engineSrc.includes('this.updateCrowd(dt, true, this.powerGoalCrowdShockTimer > 0);'));
 
   // Refined grass palette, subtle mowing stripes, goal-area boxes & penalty spots
   assert.ok(texSrc.includes('const stripes = 14;'));
@@ -2992,8 +2992,10 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   const awayGoalTarget = getPowerShotKeeperTargetX(40, 2.05, 'away');
   assert.ok(homeGoalTarget > 42.75, 'Home attack sends away keeper behind the right net');
   assert.ok(awayGoalTarget < -42.75, 'Away attack sends home keeper behind the left net');
-  assert.ok(getPowerShotImpactProgress(0.36, 0.72) > 0.85, 'Impact travels decisively during goal replay');
+  assert.equal(getPowerShotImpactProgress(1.65, 1.65), 0, 'Keeper holds on the chest impact before flying backward');
+  assert.ok(Math.abs(getPowerShotImpactProgress(0.675, 1.65) - 0.5) < 0.01, 'Keeper launch eases through the middle of the flight');
   assert.equal(getPowerShotImpactProgress(0, 0.72), 1);
+  assert.equal(getPowerShotImpactProgress(0.5, 0), 1, 'Invalid duration safely completes the animation');
   assert.equal(SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS, 1.15, 'Keeper contact replay lasts longer');
   assert.equal(SUPER_SHOT_IMPACT_TIME_SCALE, 0.16, 'Keeper contact uses slower simulation time');
   assert.equal(getPowerShotImpactFov(48, 0), 48, 'Normal field of view is preserved without impact zoom');
@@ -3005,8 +3007,11 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   const engineSrc = read('src/game/engine.ts');
   assert.ok(engineSrc.includes('this.activePowerGoalShot.active = this.arcadeModeEnabled && (isPower || isSuper);'));
   assert.ok(engineSrc.includes('matchesPowerShotGoal('));
-  assert.ok(engineSrc.includes('if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);'));
-  assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(dt);'));
+  assert.ok(engineSrc.includes('if (wasPowerShotGoal) {') && engineSrc.includes('this.startPowerShotKeeperKnockback(scoringTeam);'));
+  assert.ok(engineSrc.includes('powerShotKnockbackDuration: 1.65'));
+  assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(realDt);'));
+  assert.ok(engineSrc.includes('this.updateCrowd(dt, true, this.powerGoalCrowdShockTimer > 0);'));
+  assert.ok(engineSrc.includes('const shockedFan = shocked && Math.sin(phase * 12.9898) > 0.05;'));
   assert.ok(engineSrc.includes('getSweptKeeperContactT('));
   assert.ok(engineSrc.includes('this.superShotImpactSlowMotionTimer = Math.max('));
   assert.ok(engineSrc.includes('dt *= SUPER_SHOT_IMPACT_TIME_SCALE;'));
