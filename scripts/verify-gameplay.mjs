@@ -36,7 +36,9 @@ import {
 } from '../src/game/specialShots.mjs';
 import {
   getPowerShotImpactProgress,
+  getPowerShotImpactFov,
   getPowerShotKeeperTargetX,
+  getSweptKeeperContactT,
   matchesPowerShotGoal,
 } from '../src/game/powerShotImpact.mjs';
 import {
@@ -515,7 +517,7 @@ test('Camera target modes frame all formats and smooth mode, switch, kickoff, an
   const engineSrc = read('src/game/engine.ts');
   assert.ok(engineSrc.includes('setCameraSettings(settings: CameraSettings)'));
   assert.ok(engineSrc.includes('updateCameraTarget('));
-  assert.match(engineSrc, /if \(this\.paused\) \{\s*this\.clearEdgeInputs\(\);\s*this\.updateCamera\(dt\);/);
+  assert.match(engineSrc, /if \(this\.paused\) \{\s*this\.clearEdgeInputs\(\);\s*this\.updateCamera\(dt,\s*realDt\);/);
   assert.ok(engineSrc.includes('new THREE.PerspectiveCamera(48'));
 });
 
@@ -903,7 +905,7 @@ test('Sprint 3H.1: update(dt) clears all 5 edge inputs while preserving held inp
     assert.ok(!clearBody.includes(held) && !helperBody.includes(held), `clearEdgeInputs must not clear held input ${held}`);
   }
   // Ensure end-of-frame update loop delegates to this.clearEdgeInputs() instead of partial manual reset
-  assert.match(engineSrc, /this\.updateCamera\(dt\);\s*\/\/ Clear edge-triggered inputs[\s\S]*?this\.clearEdgeInputs\(\);/);
+  assert.match(engineSrc, /this\.updateCamera\(dt,\s*realDt\);\s*\/\/ Clear edge-triggered inputs[\s\S]*?this\.clearEdgeInputs\(\);/);
   assert.ok(!engineSrc.includes('this.touchInput.passPressed = false;\n    this.touchInput.skillPressed = false;'));
 });
 
@@ -2983,12 +2985,22 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   assert.ok(awayGoalTarget < -42.75, 'Away attack sends home keeper behind the left net');
   assert.ok(getPowerShotImpactProgress(0.36, 0.72) > 0.85, 'Impact travels decisively during goal replay');
   assert.equal(getPowerShotImpactProgress(0, 0.72), 1);
+  assert.equal(getPowerShotImpactFov(48, 0), 48, 'Normal field of view is preserved without impact zoom');
+  assert.equal(getPowerShotImpactFov(48, 1), 31, 'Impact camera tightens the field of view');
+  assert.equal(getPowerShotImpactFov(30, 1), 25, 'Impact zoom keeps the camera FOV in a safe range');
+  assert.ok(getSweptKeeperContactT(-2, 0.95, 0, 2, 0.95, 0, 0, 0.95, 0) >= 0);
+  assert.equal(getSweptKeeperContactT(-2, 2.8, 0, 2, 2.8, 0, 0, 0.95, 0), -1);
 
   const engineSrc = read('src/game/engine.ts');
   assert.ok(engineSrc.includes('this.activePowerGoalShot.active = isPower || isSuper;'));
   assert.ok(engineSrc.includes('matchesPowerShotGoal('));
   assert.ok(engineSrc.includes('if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);'));
   assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(dt);'));
+  assert.ok(engineSrc.includes('getSweptKeeperContactT('));
+  assert.ok(engineSrc.includes('this.superShotImpactSlowMotionTimer = Math.max('));
+  assert.ok(engineSrc.includes('dt *= SUPER_SHOT_IMPACT_TIME_SCALE;'));
+  assert.ok(engineSrc.includes('getPowerShotImpactFov(baseFov, this.superShotImpactZoom)'));
+  assert.ok(engineSrc.includes('this.updateSuperShotKeeperFlinch(realDt);'));
   assert.ok(engineSrc.includes('this.localVersus.enabled'), 'Shared team shot path keeps Local Versus support');
 
   const appSrc = read('src/App.tsx');
