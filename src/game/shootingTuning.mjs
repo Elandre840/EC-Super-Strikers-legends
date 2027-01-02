@@ -12,13 +12,14 @@ export function clampShotCharge(charge) {
 }
 
 /** Analog directional aiming with small deadzone and subtle neutral bias away from keeper. */
-export function computeShotTargetZ(mz, goalHalfWidth, oppKeeperZ = 0, hasKeeper = true) {
+export function computeShotTargetZ(mz, goalHalfWidth, oppKeeperZ = 0, hasKeeper = true, manualAim = false) {
   const aimDeadzone = 0.12;
   if (Math.abs(mz) > aimDeadzone) {
     const clampedMz = clamp(mz, -1, 1);
     const scaled = Math.sign(clampedMz) * ((Math.abs(clampedMz) - aimDeadzone) / (1 - aimDeadzone));
-    return scaled * (goalHalfWidth * 0.89);
+    return scaled * (goalHalfWidth * (manualAim ? 1.42 : 0.89));
   }
+  if (manualAim) return 0;
   if (!hasKeeper) return 0;
   return oppKeeperZ > 0 ? -(goalHalfWidth * 0.68) : goalHalfWidth * 0.68;
 }
@@ -27,7 +28,7 @@ export function computeShotTargetZ(mz, goalHalfWidth, oppKeeperZ = 0, hasKeeper 
  * Computes progressive shot power & crossbar-safe elevation (mutates `out` for zero allocations).
  * - Low charge / quick taps stay low-driven and responsive
  * - Medium charge rises naturally into the middle band
- * - Full charge rockets stay fierce and on-frame without ballooning over the crossbar
+ * - Full charge carries enough lift to clear the crossbar when the player overhits
  * - Clean forward running momentum grants up to +1.1 m/s natural strike power
  */
 export function computeShotTrajectory(out, {
@@ -52,7 +53,7 @@ export function computeShotTrajectory(out, {
   const forwardSpeed = Math.max(0, shooterVx * baseDirX + shooterVz * baseDirZ);
   const momentumBonus = clamp((forwardSpeed - 2.0) / 8.0, 0, 1) * 1.1;
   const powerScale = clamp(Number.isFinite(shootingPowerMult) ? shootingPowerMult : 1, 0.94, 1.07);
-  const maxPower = (powerBase + powerRange + 1.1) * (isPower ? 1.14 : 1.06);
+  const maxPower = (powerBase + powerRange + 1.1) * (isPower ? 1.18 : 1.06);
 
   if (isChip) {
     // Chipped / lobbed shot: controlled pace with arc tuned to clear a rushing keeper, not sail out
@@ -63,7 +64,7 @@ export function computeShotTrajectory(out, {
     return out;
   }
 
-  const shotTypePowerScale = isPower ? 1.11 : isFinesse ? 0.90 : 1.0;
+  const shotTypePowerScale = isPower ? 1.20 : isFinesse ? 0.90 : 1.0;
   out.power = Math.min(maxPower, (powerBase + c * powerRange + momentumBonus) * powerScale * shotTypePowerScale);
 
   // Smooth close-range dampening so point-blank box finishes don't sail over the bar
@@ -71,8 +72,10 @@ export function computeShotTrajectory(out, {
   const closeScale = lerp(0.58, 1.0, closeT * closeT * (3 - 2 * closeT));
 
   // Low taps stay flat, medium shots rise cleanly, full power stays fierce & controlled beneath the crossbar
-  const loftMult = isPower ? 0.84 : 1.0;
-  out.baseLoft = (1.25 + Math.pow(c, 0.88) * 6.00) * (goalHeight / 2.3) * closeScale * loftMult;
+  const loftMult = isPower ? 0.94 : 1.0;
+  const overhitLift = Math.pow(clamp((c - 0.86) / 0.14, 0, 1), 2) * 1.8;
+  const chargeLift = 1.25 + Math.pow(c, 0.88) * 6.35 + overhitLift;
+  out.baseLoft = chargeLift * (goalHeight / 2.3) * closeScale * loftMult;
   return out;
 }
 
@@ -84,6 +87,9 @@ export function computeShotSpread({
   playerSpeed,
   isCutBack,
   baseDirZ,
+  isPower = false,
+  defenderPressure = 0,
+  isFirstTime = false,
   shootingSpreadScale = 1,
 }) {
   const c = clampShotCharge(charge);
@@ -92,11 +98,13 @@ export function computeShotSpread({
   const sprintPenalty = playerSpeed > 8.5 ? 0.008 : 0;
   const turnPenalty = isCutBack ? 0.022 : 0;
   const anglePenalty = Math.max(0, Math.abs(baseDirZ) - 0.35) * 0.020;
-  const chargePenalty = c * 0.010;
+  const chargePenalty = c * 0.020 + (isPower ? 0.012 : 0);
+  const pressurePenalty = clamp(Number.isFinite(defenderPressure) ? defenderPressure : 0, 0, 1) * 0.022;
+  const firstTimePenalty = isFirstTime ? 0.012 : 0;
   const scale = clamp(Number.isFinite(shootingSpreadScale) ? shootingSpreadScale : 1, 0.70, 1.28);
   return Math.min(
     0.084,
-    (0.008 + facingPenalty + latPenalty + sprintPenalty + turnPenalty + anglePenalty + chargePenalty) * scale,
+    (0.008 + facingPenalty + latPenalty + sprintPenalty + turnPenalty + anglePenalty + chargePenalty + pressurePenalty + firstTimePenalty) * scale,
   );
 }
 
@@ -109,6 +117,7 @@ export function computeShotSpin({
   shooterTeam,
   isFinesse = false,
   isChip = false,
+  isPower = false,
 }) {
   const c = clampShotCharge(charge);
   const aimDeadzone = 0.12;
@@ -122,6 +131,7 @@ export function computeShotSpin({
   }
   if (isChip) spinMag *= 0.25;
   else if (isFinesse) spinMag = Math.min(2.65, spinMag * 1.28);
+  else if (isPower) spinMag *= 0.78;
   const cornerSign = Math.abs(targetZ) > 0.15 ? (targetZ > 0 ? -1 : 1) : (shooterZ >= 0 ? 1 : -1);
   const stickBias = Math.abs(mz) > aimDeadzone ? clamp(-mz * 0.20, -0.20, 0.20) : 0;
   return (cornerSign * spinMag + stickBias) * (shooterTeam === 'home' ? 1 : -1);

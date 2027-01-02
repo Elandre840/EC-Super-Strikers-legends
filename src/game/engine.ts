@@ -21,6 +21,7 @@ import { buildQonceArena, ArenaBuild } from './arena';
 import { createPlayerRig, PlayerRig } from './playerModel';
 import { soundEngine } from './sound';
 import { createBallTexture, createContactShadowTexture } from './textures';
+import { beginKeeperImpact, stepKeeperImpact } from './keeperImpactPhysics.mjs';
 import {
   calculateGoalkeeperSaveProbability,
   claimGoalkeeperSaveDecision,
@@ -141,9 +142,7 @@ import {
   stepFastShotState,
 } from './specialShots.mjs';
 import {
-  getPowerShotImpactProgress,
   getPowerShotImpactFov,
-  getPowerShotKeeperTargetX,
   matchesPowerShotGoal,
   getSweptKeeperContactT,
   SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS,
@@ -230,10 +229,21 @@ interface SimPlayer {
   gkRecoveryDuration: number;
   gkDiveType: string;
   keeperHoldTimer: number;
-  powerShotKnockbackTimer: number;
-  powerShotKnockbackDuration: number;
-  powerShotKnockbackStartX: number;
-  powerShotKnockbackDirection: -1 | 1;
+  powerShotImpact: {
+    active: boolean;
+    phase: 'idle' | 'impactHold' | 'flight' | 'rebound' | 'landed' | 'done';
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    direction: -1 | 1;
+    roll: number;
+    netHit: boolean;
+    elapsed: number;
+    holdTimer: number;
+  };
   superShotFlinchTimer: number;
   superShotFlinchDuration: number;
   lastEvalShotId: number;
@@ -691,6 +701,7 @@ export class StreetFootballEngine {
     team: 'home' as 'home' | 'away',
     shotId: 0,
   };
+  private goalNetBreachTeam: 'home' | 'away' | null = null;
   private superTrailAccum = 0;
   private lastSkillEnergyTimeHome = -999;
   private lastSkillEnergyTimeAway = -999;
@@ -743,6 +754,7 @@ export class StreetFootballEngine {
   private crowdUpdateAccum = 1;
   private crowdLastExcited = false;
   private powerGoalCrowdShockTimer = 0;
+  private powerShotCinematicTimer = 0;
   private rainUpdateAccum = 0;
   private lastWoodworkSound = 0;
 
@@ -1160,10 +1172,21 @@ export class StreetFootballEngine {
         gkRecoveryDuration: 0,
         gkDiveType: 'none',
         keeperHoldTimer: 0,
-        powerShotKnockbackTimer: 0,
-        powerShotKnockbackDuration: 1.65,
-        powerShotKnockbackStartX: homeX,
-        powerShotKnockbackDirection: 1,
+        powerShotImpact: {
+          active: false,
+          phase: 'idle',
+          x: homeX,
+          y: 0,
+          z: homeZ,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          direction: 1,
+          roll: 0,
+          netHit: false,
+          elapsed: 0,
+          holdTimer: 0,
+        },
         superShotFlinchTimer: 0,
         superShotFlinchDuration: 0.62,
         lastEvalShotId: -1,
@@ -1550,8 +1573,16 @@ export class StreetFootballEngine {
       p.gkRecoveryDuration = 0;
       p.gkDiveType = 'none';
       p.keeperHoldTimer = 0;
-      p.powerShotKnockbackTimer = 0;
-      p.powerShotKnockbackStartX = p.x;
+      p.powerShotImpact.active = false;
+      p.powerShotImpact.phase = 'idle';
+      p.powerShotImpact.x = p.x;
+      p.powerShotImpact.y = 0;
+      p.powerShotImpact.z = p.z;
+      p.powerShotImpact.vx = 0;
+      p.powerShotImpact.vy = 0;
+      p.powerShotImpact.vz = 0;
+      p.powerShotImpact.netHit = false;
+      this.powerShotCinematicTimer = 0;
       p.superShotFlinchTimer = 0;
       p.lastEvalShotId = -1;
       p.receiverState = 'normal';
@@ -1827,16 +1858,17 @@ export class StreetFootballEngine {
       return;
     }
 
-    if (this.superShotImpactSlowMotionTimer > 0) {
+    const impactSlowMotionActive = this.superShotImpactSlowMotionTimer > 0;
+    const worldDt = impactSlowMotionActive ? dt * SUPER_SHOT_IMPACT_TIME_SCALE : dt;
+    if (impactSlowMotionActive) {
       this.superShotImpactSlowMotionTimer = Math.max(
         0,
         this.superShotImpactSlowMotionTimer - realDt,
       );
-      dt *= SUPER_SHOT_IMPACT_TIME_SCALE;
     }
 
-    this.updateRain(dt);
-    this.updateParticles(dt);
+    this.updateRain(worldDt);
+    this.updateParticles(worldDt);
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
@@ -1867,7 +1899,7 @@ export class StreetFootballEngine {
     if (this.phase === 'goal') {
       this.clearEdgeInputs();
       this.phaseTimer -= dt;
-      this.updateBallPhysics(dt);
+      this.updateBallPhysics(worldDt);
       this.players.forEach((p) => {
         if (p.team === this.goalTeam) {
           p.walkPhase += dt * 10;
@@ -1878,7 +1910,7 @@ export class StreetFootballEngine {
       });
       this.updateCrowd(dt, true, this.powerGoalCrowdShockTimer > 0);
       this.powerGoalCrowdShockTimer = Math.max(0, this.powerGoalCrowdShockTimer - realDt);
-      this.updateVisuals(dt);
+      this.updateVisuals(worldDt);
       this.updateSuperShotKeeperFlinch(realDt);
       this.updatePowerShotKeeperKnockback(realDt);
       this.updateCamera(dt, realDt);
@@ -1945,24 +1977,29 @@ export class StreetFootballEngine {
     this.totalActiveTicks++;
     if (this.owner?.team === 'home') this.homePossessionTicks++;
 
-    if (this.localVersus.enabled) {
-      const homeIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'home'), 'home', this.homeCtxInput);
-      const awayIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'away'), 'away', this.awayCtxInput);
-      this.updateTeamUserInput(dt, 'home', homeIn);
-      this.updateTeamUserInput(dt, 'away', awayIn);
+    if (impactSlowMotionActive) {
+      this.clearEdgeInputs();
     } else {
-      this.updateUserInput(dt);
+      if (this.localVersus.enabled) {
+        const homeIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'home'), 'home', this.homeCtxInput);
+        const awayIn = this.getDeviceInputSnapshot(getDeviceForTeam(this.localVersus, 'away'), 'away', this.awayCtxInput);
+        this.updateTeamUserInput(dt, 'home', homeIn);
+        this.updateTeamUserInput(dt, 'away', awayIn);
+      } else {
+        this.updateUserInput(dt);
+      }
+      this.updateAI(dt);
+      this.updatePlayerMovement(dt);
     }
-    this.updateAI(dt);
-    this.updatePlayerMovement(dt);
     this.prevBx = this.bx;
     this.prevBy = this.by;
     this.prevBz = this.bz;
-    this.updateBallPhysics(dt);
-    this.updateBallPossession(dt);
+    this.updateBallPhysics(worldDt);
+    if (!impactSlowMotionActive) this.updateBallPossession(dt);
     this.updateCrowd(dt, false);
-    this.updateVisuals(dt);
+    this.updateVisuals(worldDt);
     this.updateSuperShotKeeperFlinch(realDt);
+    this.updatePowerShotKeeperKnockback(realDt);
     this.updateCamera(dt, realDt);
 
     // Clear edge-triggered inputs (pass, switch, skill, tackle, slide)
@@ -3382,6 +3419,12 @@ export class StreetFootballEngine {
     return team === 'home' || this.localVersus.enabled;
   }
 
+  private isHumanControlledPlayer(player: SimPlayer): boolean {
+    if (player.team === 'away' && !this.localVersus.enabled) return false;
+    const controlled = this.players[player.team === 'away' ? this.awayControlledIdx : this.controlledIdx];
+    return controlled === player;
+  }
+
   private awardTeamSuperEnergy(team: 'home' | 'away', eventType: 'groundPass' | 'throughPass' | 'skillMove' | 'standingTackle' | 'slideTackle' | 'goalScored') {
     if (!this.arcadeModeEnabled || !this.isHumanControlledTeam(team)) return;
     const reward = getSuperEnergyReward(eventType);
@@ -3492,8 +3535,14 @@ export class StreetFootballEngine {
       }
     }
 
-    // Analog directional aiming with small deadzone and gentle neutral auto-aim opposite keeper
-    const targetZ = computeShotTargetZ(mz, this.goalHalfWidth, oppKeeperZ, hasKeeper);
+    // Human aim remains manual and can miss the frame; AI retains keeper-opposite placement aid.
+    const targetZ = computeShotTargetZ(
+      mz,
+      this.goalHalfWidth,
+      oppKeeperZ,
+      hasKeeper,
+      this.isHumanControlledPlayer(shooter),
+    );
 
     const dx = goalX - this.bx;
     const dz = targetZ - this.bz;
@@ -3531,6 +3580,13 @@ export class StreetFootballEngine {
     const facingDot = fx * baseDirX + fz * baseDirZ;
     const pSpeed = Math.hypot(shooter.vx, shooter.vz);
     const latSpeed = Math.abs(-baseDirZ * shooter.vx + baseDirX * shooter.vz);
+    let nearestDefenderDist = 99;
+    for (let i = 0; i < this.players.length; i++) {
+      const defender = this.players[i];
+      if (defender.team === shooter.team) continue;
+      const defenderDist = Math.hypot(defender.x - shooter.x, defender.z - shooter.z);
+      if (defenderDist < nearestDefenderDist) nearestDefenderDist = defenderDist;
+    }
     const typeSpreadMult = isSuper ? 0.45 : isFast ? FAST_SHOT_SPREAD_MULT : isFinesse ? 0.88 : 1.0;
     const spreadRad = computeShotSpread({
       charge: c,
@@ -3539,6 +3595,9 @@ export class StreetFootballEngine {
       playerSpeed: pSpeed,
       isCutBack: shooter.cutBackTimer > 0,
       baseDirZ,
+      isPower,
+      defenderPressure: THREE.MathUtils.clamp((4.0 - nearestDefenderDist) / 4.0, 0, 1),
+      isFirstTime: shooter.firstTouchTimer > 0 || shooter.receiverState === 'receiving',
       shootingSpreadScale: shooter.attrShotSpreadScale * typeSpreadMult,
     });
 
@@ -3560,14 +3619,15 @@ export class StreetFootballEngine {
       shooterTeam: shooter.team,
       isFinesse,
       isChip,
+      isPower,
     });
 
     this.owner = null;
     this.clearPassState();
     this.clearActiveSuperShot();
     this.activeShotId = this.nextShotId++;
-    // Cinematic goalkeeper knockback belongs to Arcade Mode; ordinary power shots remain core gameplay.
-    this.activePowerGoalShot.active = this.arcadeModeEnabled && (isPower || isSuper);
+    // Cinematic goalkeeper impact belongs only to Super Striker shots in Arcade Mode.
+    this.activePowerGoalShot.active = this.arcadeModeEnabled && isSuper;
     this.activePowerGoalShot.team = shooter.team;
     this.activePowerGoalShot.shotId = this.activeShotId;
     if (isSuper) {
@@ -3629,7 +3689,7 @@ export class StreetFootballEngine {
     } else {
       this.spawnParticles(this.bx, this.by, this.bz, 10, c > 0.65 ? _sparkRed : _goldColor, 4.8, 0.35);
       if (c > 0.65 || isFast) {
-        this.shakeIntensity = Math.max(this.shakeIntensity, isFast ? 0.24 : 0.28);
+        this.shakeIntensity = Math.max(this.shakeIntensity, isPower ? 0.42 : isFast ? 0.24 : 0.28);
       }
     }
   }
@@ -5593,12 +5653,24 @@ export class StreetFootballEngine {
 
     // Goal net containment after goal
     if (this.phase === 'goal') {
-      if (this.bx > this.halfW + this.goalDepth - this.ballRadius) {
+      const breachedRightNet = this.goalNetBreachTeam === 'home';
+      const breachedLeftNet = this.goalNetBreachTeam === 'away';
+      if (breachedRightNet && this.bx > this.halfW + this.goalDepth + 3.0) {
+        this.bx = this.halfW + this.goalDepth + 3.0;
+        this.bvx *= 0.12;
+        this.bvy *= 0.12;
+        this.bvz *= 0.12;
+      } else if (!breachedRightNet && this.bx > this.halfW + this.goalDepth - this.ballRadius) {
         this.bx = this.halfW + this.goalDepth - this.ballRadius;
         this.bvx *= -0.18;
         this.netBulgeRight = Math.min(0.65, this.netBulgeRight + 0.38);
       }
-      if (this.bx < -(this.halfW + this.goalDepth - this.ballRadius)) {
+      if (breachedLeftNet && this.bx < -(this.halfW + this.goalDepth + 3.0)) {
+        this.bx = -(this.halfW + this.goalDepth + 3.0);
+        this.bvx *= 0.12;
+        this.bvy *= 0.12;
+        this.bvz *= 0.12;
+      } else if (!breachedLeftNet && this.bx < -(this.halfW + this.goalDepth - this.ballRadius)) {
         this.bx = -(this.halfW + this.goalDepth - this.ballRadius);
         this.bvx *= -0.18;
         this.netBulgeLeft = Math.min(0.65, this.netBulgeLeft + 0.38);
@@ -5622,19 +5694,6 @@ export class StreetFootballEngine {
     }
   }
 
-  private startPowerShotKeeperKnockback(scoringTeam: 'home' | 'away') {
-    const keeperTeam = scoringTeam === 'home' ? 'away' : 'home';
-    const direction: -1 | 1 = scoringTeam === 'home' ? 1 : -1;
-    for (let i = 0; i < this.players.length; i++) {
-      const keeper = this.players[i];
-      if (keeper.team !== keeperTeam || keeper.role !== 'keeper') continue;
-      keeper.powerShotKnockbackTimer = keeper.powerShotKnockbackDuration;
-      keeper.powerShotKnockbackStartX = keeper.x;
-      keeper.powerShotKnockbackDirection = direction;
-      break;
-    }
-  }
-
   private triggerSuperShotKeeperImpact(keeper: SimPlayer, hitX: number, hitY: number, hitZ: number) {
     this.activeSuperShot.keeperImpactTriggered = true;
     this.superShotImpactSlowMotionTimer = Math.max(
@@ -5644,7 +5703,23 @@ export class StreetFootballEngine {
     this.superShotImpactFocusX = hitX;
     this.superShotImpactFocusY = Math.max(0.35, hitY);
     this.superShotImpactFocusZ = hitZ;
-    keeper.powerShotKnockbackDirection = keeper.team === 'away' ? 1 : -1;
+    beginKeeperImpact(keeper.powerShotImpact, {
+      x: keeper.x,
+      y: 0,
+      z: keeper.z,
+      hitY,
+      hitZ,
+      ballVx: this.bvx,
+      ballVy: this.bvy,
+      ballVz: this.bvz,
+      keeperVx: keeper.vx,
+      keeperVz: keeper.vz,
+      goalDirection: keeper.team === 'away' ? 1 : -1,
+    });
+    this.bx = hitX;
+    this.by = hitY;
+    this.bz = hitZ;
+    this.powerShotCinematicTimer = 3.4;
     keeper.superShotFlinchTimer = keeper.superShotFlinchDuration;
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.95);
     const burstScale = this.graphicsConfig.profile === 'low' ? 0.6 : 1;
@@ -5660,36 +5735,57 @@ export class StreetFootballEngine {
       const progress = 1 - keeper.superShotFlinchTimer / keeper.superShotFlinchDuration;
       const recoil = Math.sin(Math.PI * THREE.MathUtils.clamp(progress, 0, 1));
       keeper.rig.body.rotation.x = -0.78 * progress - recoil * 0.52;
-      keeper.rig.body.rotation.z = keeper.powerShotKnockbackDirection * recoil * 0.72;
+      keeper.rig.body.rotation.z = keeper.powerShotImpact.roll * recoil * 0.72;
       keeper.rig.body.position.y = Math.max(0.05, recoil * 0.32);
       keeper.rig.leftArmPivot.rotation.x = -1.9 - recoil * 0.7;
       keeper.rig.rightArmPivot.rotation.x = -1.9 - recoil * 0.7;
     }
   }
 
-  private updatePowerShotKeeperKnockback(dt: number) {
+  private updatePowerShotKeeperKnockback(realDt: number) {
+    this.powerShotCinematicTimer = Math.max(0, this.powerShotCinematicTimer - realDt);
     for (let i = 0; i < this.players.length; i++) {
       const keeper = this.players[i];
-      if (keeper.role !== 'keeper' || keeper.powerShotKnockbackTimer <= 0) continue;
-      keeper.powerShotKnockbackTimer = Math.max(0, keeper.powerShotKnockbackTimer - dt);
-      const progress = getPowerShotImpactProgress(
-        keeper.powerShotKnockbackTimer,
-        keeper.powerShotKnockbackDuration,
+      const impact = keeper.powerShotImpact;
+      if (keeper.role !== 'keeper') continue;
+      if (!impact.active) {
+        if (impact.phase === 'done') {
+          impact.phase = 'idle';
+          this.powerShotCinematicTimer = Math.min(this.powerShotCinematicTimer, 0.35);
+        }
+        continue;
+      }
+      const netContactX = impact.direction * (this.halfW + this.goalDepth - 0.32);
+      const event = stepKeeperImpact(
+        impact,
+        realDt,
+        netContactX,
+        -this.goalHalfWidth + 0.42,
+        this.goalHalfWidth - 0.42,
+        Math.max(0.45, this.goalHeight - 1.85),
       );
-      const targetX = getPowerShotKeeperTargetX(this.halfW, this.goalDepth, this.goalTeam ?? 'home');
-      keeper.x = keeper.powerShotKnockbackStartX + (targetX - keeper.powerShotKnockbackStartX) * progress;
-      keeper.rig.root.position.x = keeper.x;
-
-      const tumble = Math.sin(progress * Math.PI);
-      keeper.rig.body.rotation.x = -0.78 * progress;
-      keeper.rig.body.rotation.z = keeper.powerShotKnockbackDirection * 1.15 * tumble;
-      keeper.rig.body.position.y = Math.max(0.06, tumble * 0.72);
+      keeper.x = impact.x;
+      keeper.z = impact.z;
+      keeper.rig.root.position.set(impact.x, impact.y, impact.z);
+      const flight = THREE.MathUtils.clamp(impact.elapsed / 1.5, 0, 1);
+      const tumble = Math.sin(Math.PI * flight);
+      keeper.rig.body.rotation.x = impact.phase === 'landed' ? -1.12 : -0.5 * flight;
+      keeper.rig.body.rotation.z = impact.roll + impact.direction * 0.5 * tumble;
+      keeper.rig.body.position.y = 0;
       keeper.rig.leftArmPivot.rotation.x = -2.65;
       keeper.rig.rightArmPivot.rotation.x = -2.65;
-      keeper.rig.leftArmPivot.rotation.z = -keeper.powerShotKnockbackDirection * 0.48 * tumble;
-      keeper.rig.rightArmPivot.rotation.z = keeper.powerShotKnockbackDirection * 0.48 * tumble;
+      keeper.rig.leftArmPivot.rotation.z = -impact.direction * 0.38 * tumble;
+      keeper.rig.rightArmPivot.rotation.z = impact.direction * 0.38 * tumble;
       keeper.rig.leftLegPivot.rotation.x = 0.55 * tumble;
       keeper.rig.rightLegPivot.rotation.x = -0.55 * tumble;
+      if (event === 1) {
+        if (impact.direction > 0) this.netBulgeRight = Math.max(this.netBulgeRight, 0.9);
+        else this.netBulgeLeft = Math.max(this.netBulgeLeft, 0.9);
+        const scoringTeam = impact.direction > 0 ? 'home' : 'away';
+        this.arena?.deformGoalNetAt(scoringTeam, impact.z, impact.y + 1.05, 0.3);
+        const burstScale = this.graphicsConfig.profile === 'low' ? 0.45 : 0.7;
+        this.spawnParticles(impact.x, Math.max(0.4, impact.y + 0.8), impact.z, Math.round(8 * burstScale), _fireYellow, 3.8, 0.38);
+      }
     }
   }
 
@@ -5700,20 +5796,27 @@ export class StreetFootballEngine {
       this.activeShotId,
     );
     const wasSuperGoal = this.activeSuperShot.active && this.activeSuperShot.team === scoringTeam;
+    const wasSuperKeeperImpact = wasSuperGoal && this.activeSuperShot.keeperImpactTriggered;
+    const wasNetTearGoal = wasSuperGoal && !wasSuperKeeperImpact;
+    this.goalNetBreachTeam = null;
     this.activePowerGoalShot.active = false;
     this.clearActiveSuperShot();
     this.phase = 'goal';
     this.phaseTimer = 2.4;
     this.goalTeam = scoringTeam;
     if (wasPowerShotGoal) {
-      this.startPowerShotKeeperKnockback(scoringTeam);
       this.powerGoalCrowdShockTimer = 1.35;
+    }
+    if (wasSuperGoal && !wasSuperKeeperImpact) {
+      if (this.arena?.damageGoalNet(scoringTeam, this.bz, this.by)) {
+        this.goalNetBreachTeam = scoringTeam;
+      }
     }
     this.awardTeamSuperEnergy(scoringTeam, 'goalScored');
     if (scoringTeam === 'home') {
       this.recordPendingShotOnTarget(false);
       this.scoreHome++;
-      this.netBulgeRight = wasPowerShotGoal ? 0.95 : 0.55;
+      this.netBulgeRight = wasNetTearGoal ? 0.95 : 0.55;
       if (this.lastTouchPlayer?.isHero) {
         this.playerGoals++;
       } else if (this.assistCandidate?.isHero && this.assistCandidate.team === 'home') {
@@ -5729,7 +5832,7 @@ export class StreetFootballEngine {
           : 'Thunderbolt under the lights!';
     } else {
       this.scoreAway++;
-      this.netBulgeLeft = wasPowerShotGoal ? 0.95 : 0.55;
+      this.netBulgeLeft = wasNetTearGoal ? 0.95 : 0.55;
       this.goalScorer = this.lastTouchPlayer?.team === 'away' ? this.lastTouchPlayer.name : this.config.awayClub.shortName;
       this.goalDetail = wasSuperGoal
         ? 'SUPER STRIKER FIREBALL!'
@@ -6052,6 +6155,27 @@ export class StreetFootballEngine {
       followYaw,
     );
 
+    let cinematicKeeper: SimPlayer | undefined;
+    if (this.powerShotCinematicTimer > 0) {
+      for (let i = 0; i < this.players.length; i++) {
+        const candidate = this.players[i];
+        if (candidate.role === 'keeper' && candidate.powerShotImpact.phase !== 'idle') {
+          cinematicKeeper = candidate;
+          break;
+        }
+      }
+    }
+    if (cinematicKeeper) {
+      const impact = cinematicKeeper.powerShotImpact;
+      const target = this.cameraTarget;
+      target.x = impact.x - impact.direction * 7.5;
+      target.y = 7.5 + impact.y;
+      target.z = impact.z + impact.direction * 4.5;
+      target.lookX = impact.x + impact.direction * this.goalDepth * 0.48;
+      target.lookY = Math.max(0.9, impact.y + 0.85);
+      target.lookZ = impact.z;
+    }
+
     const impactZoomTarget = this.superShotImpactSlowMotionTimer > 0 ? 1 : 0;
     this.superShotImpactZoom = dampCameraValue(
       this.superShotImpactZoom,
@@ -6080,7 +6204,7 @@ export class StreetFootballEngine {
       dampCameraValue(this.cameraLook.y, target.lookY, smoothing, cameraDt),
       dampCameraValue(this.cameraLook.z, target.lookZ, smoothing, cameraDt),
     );
-    const baseFov = getTargetCameraFov(camSettings.mode, this.phase);
+    const baseFov = getTargetCameraFov(camSettings.mode, this.phase) + (cinematicKeeper ? 12 : 0);
     const desiredFov = getPowerShotImpactFov(baseFov, this.superShotImpactZoom);
     const nextFov = dampCameraValue(this.camera.fov, desiredFov, smoothing, presentationDt);
     if (Math.abs(nextFov - this.camera.fov) > 0.01) {

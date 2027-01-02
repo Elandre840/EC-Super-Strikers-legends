@@ -1,6 +1,6 @@
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 
-export const SUPER_SHOT_KEEPER_CONTACT_RADIUS = 0.92;
+export const SUPER_SHOT_KEEPER_CONTACT_RADIUS = 0.68;
 export const SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS = 1.15;
 export const SUPER_SHOT_IMPACT_TIME_SCALE = 0.16;
 

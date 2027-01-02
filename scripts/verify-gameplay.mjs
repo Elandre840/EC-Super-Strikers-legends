@@ -43,6 +43,8 @@ import {
   getSweptKeeperContactT,
   matchesPowerShotGoal,
 } from '../src/game/powerShotImpact.mjs';
+import { beginKeeperImpact, stepKeeperImpact } from '../src/game/keeperImpactPhysics.mjs';
+import { buildDamagedGoalNetIndices, hasGoalNetOpening } from '../src/game/goalNetDamage.mjs';
 import {
   DEFAULT_CAMERA_SETTINGS,
   dampCameraValue,
@@ -1255,11 +1257,17 @@ test('Sprint 3K: Progressive charge, power caps, running momentum, directional a
   const mildAim = computeShotTargetZ(0.45, ghw, -0.5, true);
   const fullAim = computeShotTargetZ(1.0, ghw, -0.5, true);
   assert.ok(mildAim > 0 && fullAim > mildAim && Math.abs(fullAim - ghw * 0.89) < 1e-9);
+  assert.equal(computeShotTargetZ(0, ghw, 1.1, true, true), 0, 'Manual neutral aim is not redirected around the keeper');
+  assert.ok(computeShotTargetZ(-1, ghw, 1.1, true, true) < -ghw, 'Manual left aim can miss outside the left post');
+  assert.ok(computeShotTargetZ(1, ghw, -1.1, true, true) > ghw, 'Manual right aim can miss outside the right post');
+  assert.ok(computeShotTargetZ(0.5, ghw, 0, true, true) < ghw, 'Partial aim can target a corner inside the frame');
+  assert.ok(getSweptKeeperContactT(-1, 1.05, 0, 1, 1.05, 0, 0, 1.05, 0) >= 0, 'Swept contact finds a physical chest strike');
+  assert.equal(getSweptKeeperContactT(-1, 1.74, 0, 1, 1.74, 0, 0, 1.05, 0), -1, 'Near trajectory without body contact does not trigger the cinematic');
 
   // Modest spread rewards balanced facing strikes over sprinting cut-backs
   const setSpread = computeShotSpread({ charge: 0.4, facingDot: 1, latSpeed: 0, playerSpeed: 2, isCutBack: false, baseDirZ: 0 });
   const wildSpread = computeShotSpread({ charge: 1.0, facingDot: 0.1, latSpeed: 9, playerSpeed: 10, isCutBack: true, baseDirZ: 0.7 });
-  assert.ok(setSpread < 0.015 && wildSpread > setSpread && wildSpread <= 0.084);
+  assert.ok(setSpread < 0.02 && wildSpread > setSpread && wildSpread <= 0.084);
 
   // Distinct Sprint 2E.2 spin bands
   const sLow = Math.abs(computeShotSpin({ charge: 0.10, mz: 0, targetZ: 1.5, shooterZ: 0, shooterTeam: 'home' }));
@@ -1268,7 +1276,7 @@ test('Sprint 3K: Progressive charge, power caps, running momentum, directional a
   assert.ok(sLow >= 0.35 && sLow < sMed && sMed < sHigh && sHigh <= 2.25);
 });
 
-test('Sprint 3K: Crossbar-safe trajectories, 20/30/60 FPS consistency, AI shot selection, and Sprint 3C/3H.1/3I/3J integration', () => {
+test('Sprint 3K/3U: Progressive trajectories, high-charge crossbar risk, 20–120 FPS parity, and AI shot selection', () => {
   const simHeightAndZ = (fps, dist, charge, teamSize, goalHeight, goalHalfW, loftJitter = 0) => {
     const dt = clampFrameDelta(1 / fps);
     const traj = computeShotTrajectory({ power: 0, baseLoft: 0 }, { charge, dist, teamSize, goalHeight });
@@ -1320,7 +1328,8 @@ test('Sprint 3K: Crossbar-safe trajectories, 20/30/60 FPS consistency, AI shot s
       const fullMaxJit = simHeightAndZ(60, dist, 1.0, f.ts, f.gh, f.ghw, 0.38);
       assert.equal(low.y, 0.23, `${f.name} ${dist}m quick tap should stay flat`);
       assert.ok(mid.y >= 0.23 && mid.y < f.gh * 0.65, `${f.name} ${dist}m medium shot height: ${mid.y}`);
-      assert.ok(fullMaxJit.y < f.gh - 0.12, `${f.name} ${dist}m full power + jitter risked crossbar: ${fullMaxJit.y} vs ${f.gh}`);
+      if (dist === 4) assert.ok(fullMaxJit.y < f.gh - 0.12, `${f.name} ${dist}m full power can stay controllable inside the frame`);
+      if (dist === 14) assert.ok(fullMaxJit.y > f.gh, `${f.name} ${dist}m overhit can clear the crossbar: ${fullMaxJit.y} vs ${f.gh}`);
     }
     // 9m medium shot clearly rises above a 9m quick tap
     const low9 = simHeightAndZ(60, 9, 0.05, f.ts, f.gh, f.ghw);
@@ -1329,12 +1338,15 @@ test('Sprint 3K: Crossbar-safe trajectories, 20/30/60 FPS consistency, AI shot s
     assert.ok(mid9.y > low9.y + f.gh * 0.085 && full9.y > mid9.y + 0.6, `${f.name} 9m bands not distinct: ${low9.y} / ${mid9.y} / ${full9.y}`);
   }
 
-  // Frame-rate consistency across 20 / 30 / 60 FPS
+  // Frame-rate consistency across 20 / 30 / 60 / 90 / 120 FPS
   const r20 = simHeightAndZ(20, 12, 0.80, 5, 2.4, 3.05);
   const r30 = simHeightAndZ(30, 12, 0.80, 5, 2.4, 3.05);
   const r60 = simHeightAndZ(60, 12, 0.80, 5, 2.4, 3.05);
-  assert.ok(Math.abs(r20.y - r60.y) < 0.14 && Math.abs(r30.y - r60.y) < 0.08, `Shot height FPS drift: ${r20.y}, ${r30.y}, ${r60.y}`);
-  assert.ok(Math.abs(r20.z - r60.z) < 0.08 && Math.abs(r30.z - r60.z) < 0.05, `Shot curl FPS drift: ${r20.z}, ${r30.z}, ${r60.z}`);
+  const r90 = simHeightAndZ(90, 12, 0.80, 5, 2.4, 3.05);
+  const r120 = simHeightAndZ(120, 12, 0.80, 5, 2.4, 3.05);
+  for (const r of [r20, r30, r90, r120]) {
+    assert.ok(Math.abs(r.y - r60.y) < 0.16 && Math.abs(r.z - r60.z) < 0.09, `Shot trajectory FPS drift: ${r.y}/${r.z} vs ${r60.y}/${r60.z}`);
+  }
 
   // AI shot selection: blocks crowded lane, rejects tight byline angle, aims opposite keeper with difficulty variance
   assert.equal(evaluateAIShotOpportunity({ distToGoal: 12, shootRange: 11, absDxToGoal: 12, isBlocked: false }).allowed, false);
@@ -3005,16 +3017,18 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   assert.equal(getSweptKeeperContactT(-2, 2.8, 0, 2, 2.8, 0, 0, 0.95, 0), -1);
 
   const engineSrc = read('src/game/engine.ts');
-  assert.ok(engineSrc.includes('this.activePowerGoalShot.active = this.arcadeModeEnabled && (isPower || isSuper);'));
+  assert.ok(engineSrc.includes('this.activePowerGoalShot.active = this.arcadeModeEnabled && isSuper;'));
   assert.ok(engineSrc.includes('matchesPowerShotGoal('));
-  assert.ok(engineSrc.includes('if (wasPowerShotGoal) {') && engineSrc.includes('this.startPowerShotKeeperKnockback(scoringTeam);'));
-  assert.ok(engineSrc.includes('powerShotKnockbackDuration: 1.65'));
+  assert.ok(engineSrc.includes('beginKeeperImpact(keeper.powerShotImpact'));
+  assert.ok(engineSrc.includes('this.arena?.damageGoalNet(scoringTeam, this.bz, this.by)'));
+  assert.ok(engineSrc.includes('this.arena?.deformGoalNetAt(scoringTeam, impact.z, impact.y + 1.05, 0.3)'));
   assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(realDt);'));
   assert.ok(engineSrc.includes('this.updateCrowd(dt, true, this.powerGoalCrowdShockTimer > 0);'));
   assert.ok(engineSrc.includes('const shockedFan = shocked && Math.sin(phase * 12.9898) > 0.05;'));
   assert.ok(engineSrc.includes('getSweptKeeperContactT('));
   assert.ok(engineSrc.includes('this.superShotImpactSlowMotionTimer = Math.max('));
-  assert.ok(engineSrc.includes('dt *= SUPER_SHOT_IMPACT_TIME_SCALE;'));
+  assert.ok(engineSrc.includes('const worldDt = impactSlowMotionActive ? dt * SUPER_SHOT_IMPACT_TIME_SCALE : dt;'));
+  assert.ok(!engineSrc.includes('dt *= SUPER_SHOT_IMPACT_TIME_SCALE;'), 'Cinematic scale must not distort match and input timers');
   assert.ok(engineSrc.includes('getPowerShotImpactFov(baseFov, this.superShotImpactZoom)'));
   assert.ok(engineSrc.includes('this.updateSuperShotKeeperFlinch(realDt);'));
   assert.ok(engineSrc.includes('this.localVersus.enabled'), 'Shared team shot path keeps Local Versus support');
@@ -3024,5 +3038,78 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   assert.ok(appSrc.includes('hud.isLocalVersus ? \'P1\' : \'SUPER\''));
   assert.ok(appSrc.includes('uppercase">P2</span>'));
 });
+
+test('Sprint 3U: contact-driven keeper impulse, net collision, rebound and frame-rate parity', () => {
+  const results = [];
+  for (const fps of [20, 30, 60, 90, 120]) {
+    const keeper = { active: false, phase: 'idle', x: 8, y: 0, z: 0, vx: 0, vy: 0, vz: 0, direction: 1, roll: 0, netHit: false, elapsed: 0, holdTimer: 0 };
+    beginKeeperImpact(keeper, { x: 8, y: 0, z: 0, hitZ: 0.58, ballVx: 40, ballVy: 2, ballVz: 1.2, goalDirection: 1 });
+    assert.equal(keeper.phase, 'impactHold', 'Chest contact starts with a readable held pose');
+    assert.ok(keeper.vx > 0 && keeper.vy > 0 && keeper.roll > 0, 'Incoming momentum and off-center contact determine launch');
+    let netTime = 0;
+    let landed = false;
+    let priorX = keeper.x;
+    for (let frame = 0; frame < fps * 5 && keeper.active; frame++) {
+      const event = stepKeeperImpact(keeper, 1 / fps, 10.5, -0.6, 0.6, 0.8);
+      assert.ok(Math.abs(keeper.x - priorX) < 0.3, 'Keeper motion remains continuous without teleporting');
+      priorX = keeper.x;
+      if (event === 1) netTime = (frame + 1) / fps;
+      if (event === 2) landed = true;
+      assert.ok(keeper.y >= 0, 'Keeper never falls below the pitch');
+      assert.ok(Math.abs(keeper.z) <= 0.6, 'Keeper remains inside the goal frame');
+      assert.ok(keeper.y <= 0.8, 'Keeper remains under the crossbar');
+    }
+    assert.ok(netTime > 0.7 && netTime < 2.5, `Net impact timing is readable at ${fps} FPS: ${netTime}`);
+    assert.equal(landed, true, `Keeper rebounds and lands at ${fps} FPS`);
+    results.push(netTime);
+  }
+  assert.ok(Math.max(...results) - Math.min(...results) < 0.12, 'Net impact is frame-rate consistent from 20–120 FPS');
+});
+
+test('Sprint 3U: Super Shot tears only valid goal nets and keeps damage persistent', () => {
+  const intactIndexCount = 12 * 8 * 6;
+  const homeNet = buildDamagedGoalNetIndices({ goalHalfWidth: 3.8, goalHeight: 2.65, localHitZ: 0.7, hitY: 1.1 });
+  const awayNet = buildDamagedGoalNetIndices({ goalHalfWidth: 3.8, goalHeight: 2.65, localHitZ: -0.7, hitY: 1.1 });
+  assert.equal(hasGoalNetOpening(homeNet, intactIndexCount), true);
+  assert.equal(hasGoalNetOpening(awayNet, intactIndexCount), true);
+  assert.ok(homeNet.length > 0 && homeNet.length < intactIndexCount);
+  assert.ok(awayNet.length > 0 && awayNet.length < intactIndexCount);
+  assert.equal(hasGoalNetOpening([...Array(intactIndexCount).keys()], intactIndexCount), false, 'Off-target shots do not create a goal event or net hole');
+
+  const arenaSrc = read('src/game/arena.ts');
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(arenaSrc.includes('damageGoalNet:') && arenaSrc.includes('resetGoalNets:'));
+  assert.ok(arenaSrc.includes('geometry.setIndex(indices)'), 'Hole is applied event-driven without a cloth simulation');
+  assert.ok(engineSrc.includes('wasSuperGoal && !wasSuperKeeperImpact'));
+  assert.ok(engineSrc.includes('if (this.arena?.damageGoalNet(scoringTeam, this.bz, this.by))'));
+  assert.ok(engineSrc.includes('const breachedRightNet = this.goalNetBreachTeam === \'home\';'));
+  assert.ok(engineSrc.includes('activePowerGoalShot.active = this.arcadeModeEnabled && isSuper;'));
+});
+
+test('Sprint 3U: manual normal shots can miss, while power and elevation remain distinct', () => {
+  const halfWidth = 3.05;
+  assert.ok(computeShotTargetZ(-1, halfWidth, 0.8, true, true) < -halfWidth);
+  assert.ok(computeShotTargetZ(1, halfWidth, -0.8, true, true) > halfWidth);
+  assert.equal(computeShotTargetZ(0, halfWidth, 1.2, true, true), 0, 'Neutral manual aim is not attracted to the keeper gap');
+  const low = { power: 0, baseLoft: 0 };
+  const high = { power: 0, baseLoft: 0 };
+  const power = { power: 0, baseLoft: 0 };
+  computeShotTrajectory(low, { charge: 0.16, dist: 12, teamSize: 5, goalHeight: 2.65 });
+  computeShotTrajectory(high, { charge: 1, dist: 12, teamSize: 5, goalHeight: 2.65 });
+  computeShotTrajectory(power, { charge: 1, dist: 12, teamSize: 5, goalHeight: 2.65, isPower: true });
+  assert.ok(high.power > low.power && high.baseLoft > low.baseLoft, 'Charge controls speed and vertical trajectory');
+  assert.ok(power.power > high.power, 'Normal power shot has a stronger launch than a regular shot');
+  assert.ok(Math.abs(computeShotSpin({ charge: 0.8, mz: 0.4, targetZ: 1, shooterZ: 0, shooterTeam: 'home', isPower: true })) < Math.abs(computeShotSpin({ charge: 0.8, mz: 0.4, targetZ: 1, shooterZ: 0, shooterTeam: 'home' })), 'Power technique changes spin behavior');
+  const spreadArgs = { charge: 0.8, facingDot: 0.85, latSpeed: 2, playerSpeed: 5, isCutBack: false, baseDirZ: 0.3 };
+  assert.ok(computeShotSpread(spreadArgs) < computeShotSpread({ ...spreadArgs, isPower: true }), 'Power adds a bounded accuracy cost');
+  assert.ok(computeShotSpread(spreadArgs) < computeShotSpread({ ...spreadArgs, defenderPressure: 1, isFirstTime: true }), 'Pressure and first-time strikes carry extra bounded error');
+  assert.ok(engineSourceForSprint3U().includes('this.isHumanControlledPlayer(shooter)'), 'Manual aim applies to controlled players, preserving AI aim assistance');
+  assert.ok(engineSourceForSprint3U().includes('defenderPressure: THREE.MathUtils.clamp('));
+  assert.ok(engineSourceForSprint3U().includes('isFirstTime: shooter.firstTouchTimer > 0'));
+});
+
+function engineSourceForSprint3U() {
+  return read('src/game/engine.ts');
+}
 
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

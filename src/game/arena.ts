@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { createBannerTexture, createPitchTextures } from './textures';
+import { buildDamagedGoalNetIndices, hasGoalNetOpening } from './goalNetDamage.mjs';
 
 export interface ArenaBuild {
   group: THREE.Group;
   leftNet: THREE.Mesh;
   rightNet: THREE.Mesh;
+  damageGoalNet: (scoringTeam: 'home' | 'away', hitZ: number, hitY: number) => boolean;
+  deformGoalNetAt: (scoringTeam: 'home' | 'away', hitZ: number, hitY: number, amount: number) => void;
+  resetGoalNets: () => void;
   crowdMesh: THREE.InstancedMesh;
   crowdLegsMesh: THREE.InstancedMesh;
   crowdHeadMesh: THREE.InstancedMesh;
@@ -343,6 +347,60 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
 
   const leftNet = buildGoal(-1);
   const rightNet = buildGoal(1);
+  const intactLeftIndices = Array.from((leftNet.geometry as THREE.BufferGeometry).index?.array ?? []);
+  const intactRightIndices = Array.from((rightNet.geometry as THREE.BufferGeometry).index?.array ?? []);
+  const leftNetBasePositions = new Float32Array((leftNet.geometry as THREE.BufferGeometry).attributes.position.array as Float32Array);
+  const rightNetBasePositions = new Float32Array((rightNet.geometry as THREE.BufferGeometry).attributes.position.array as Float32Array);
+  let leftNetDamaged = false;
+  let rightNetDamaged = false;
+  const damageGoalNet = (scoringTeam: 'home' | 'away', hitZ: number, hitY: number): boolean => {
+    const side: -1 | 1 = scoringTeam === 'home' ? 1 : -1;
+    const net = side > 0 ? rightNet : leftNet;
+    const intact = side > 0 ? intactRightIndices : intactLeftIndices;
+    const damaged = side > 0 ? rightNetDamaged : leftNetDamaged;
+    if (damaged) return true;
+    const geometry = net.geometry as THREE.BufferGeometry;
+    const indices = buildDamagedGoalNetIndices({
+      goalHalfWidth,
+      goalHeight,
+      localHitZ: side > 0 ? hitZ : -hitZ,
+      hitY,
+    });
+    if (!hasGoalNetOpening(indices, intact.length)) return false;
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    if (side > 0) rightNetDamaged = true;
+    else leftNetDamaged = true;
+    return true;
+  };
+  const deformGoalNetAt = (scoringTeam: 'home' | 'away', hitZ: number, hitY: number, amount: number) => {
+    const side: -1 | 1 = scoringTeam === 'home' ? 1 : -1;
+    const net = side > 0 ? rightNet : leftNet;
+    const base = side > 0 ? rightNetBasePositions : leftNetBasePositions;
+    const geometry = net.geometry as THREE.BufferGeometry;
+    const position = geometry.attributes.position as THREE.BufferAttribute;
+    const localHitZ = side > 0 ? hitZ : -hitZ;
+    for (let i = 0; i < position.count; i++) {
+      const dx = position.getX(i) - localHitZ;
+      const dy = position.getY(i) - (hitY - goalHeight / 2);
+      const weight = Math.max(0, 1 - Math.hypot(dx, dy) / 1.35);
+      position.setZ(i, base[i * 3 + 2] + Math.max(0, Math.min(0.65, amount)) * weight);
+    }
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+  };
+  const resetGoalNets = () => {
+    (leftNet.geometry as THREE.BufferGeometry).setIndex(intactLeftIndices);
+    (rightNet.geometry as THREE.BufferGeometry).setIndex(intactRightIndices);
+    (leftNet.geometry as THREE.BufferGeometry).computeVertexNormals();
+    (rightNet.geometry as THREE.BufferGeometry).computeVertexNormals();
+    leftNetDamaged = false;
+    rightNetDamaged = false;
+    (leftNet.geometry as THREE.BufferGeometry).attributes.position.array.set(leftNetBasePositions);
+    (rightNet.geometry as THREE.BufferGeometry).attributes.position.array.set(rightNetBasePositions);
+    (leftNet.geometry as THREE.BufferGeometry).attributes.position.needsUpdate = true;
+    (rightNet.geometry as THREE.BufferGeometry).attributes.position.needsUpdate = true;
+  };
 
   // 6. Tiered Community Stands & Packed Crowd (InstancedMesh)
   const standMat = track(
@@ -677,6 +735,9 @@ export function buildQonceArena(cfg: ArenaConfig): ArenaBuild {
     group,
     leftNet,
     rightNet,
+    damageGoalNet,
+    deformGoalNetAt,
+    resetGoalNets,
     crowdMesh,
     crowdLegsMesh,
     crowdHeadMesh,
