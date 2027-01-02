@@ -102,6 +102,58 @@ const INITIAL_HUD: LiveHUDState = {
   teamSize: 3,
 };
 
+function SuperEnergyMeters({ hud }: { hud: LiveHUDState }) {
+  if (hud.superShotsEnabled === false || hud.phase === 'attract' || hud.phase === 'fulltime') return null;
+  return (
+    <div aria-label="Super Striker energy" className="pointer-events-none flex items-center justify-center gap-3 px-4">
+      <div
+        className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
+          hud.homeSuperReady ? 'border-[#ffd60a]' : 'border-[#f2b72c]/35'
+        }`}
+      >
+        <span className="font-display font-bold text-[10px] tracking-wider text-[#f2b72c] uppercase">
+          {hud.isLocalVersus ? 'P1' : 'SUPER'}
+        </span>
+        <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-150 ${
+              hud.homeSuperReady
+                ? 'bg-gradient-to-r from-[#ff6a00] to-[#ffd60a]'
+                : 'bg-[#f2b72c]'
+            }`}
+            style={{ width: `${Math.min(100, Math.max(0, hud.homeSuperEnergy ?? 0))}%` }}
+          />
+        </div>
+        <span className="font-mono-num text-[10px] font-bold text-[#ffe08a] min-w-[28px] text-right">
+          {hud.homeSuperReady ? 'FULL' : `${hud.homeSuperEnergy ?? 0}%`}
+        </span>
+      </div>
+      {hud.isLocalVersus && (
+        <div
+          className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
+            hud.awaySuperReady ? 'border-[#ffd60a]' : 'border-[#38bdf8]/35'
+          }`}
+        >
+          <span className="font-display font-bold text-[10px] tracking-wider text-[#38bdf8] uppercase">P2</span>
+          <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-150 ${
+                hud.awaySuperReady
+                  ? 'bg-gradient-to-r from-[#38bdf8] to-[#ffd60a]'
+                  : 'bg-[#38bdf8]'
+              }`}
+              style={{ width: `${Math.min(100, Math.max(0, hud.awaySuperEnergy ?? 0))}%` }}
+            />
+          </div>
+          <span className="font-mono-num text-[10px] font-bold text-[#bae6fd] min-w-[28px] text-right">
+            {hud.awaySuperReady ? 'FULL' : `${hud.awaySuperEnergy ?? 0}%`}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.ceil(sec));
   const m = Math.floor(s / 60);
@@ -1491,60 +1543,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Super Striker Energy Meters (compact, zero backdrop-blur, mobile-friendly) */}
-          {hud.superShotsEnabled !== false &&
-            hud.phase !== 'attract' &&
-            hud.phase !== 'fulltime' && (
-            <div className="pointer-events-none flex items-center justify-center gap-3 px-4 mt-1.5">
-              <div
-                className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
-                  hud.homeSuperReady ? 'border-[#ffd60a]' : 'border-[#f2b72c]/35'
-                }`}
-              >
-                <span className="font-display font-bold text-[10px] tracking-wider text-[#f2b72c] uppercase">
-                  {hud.isLocalVersus ? 'P1' : 'SUPER'}
-                </span>
-                <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-150 ${
-                      hud.homeSuperReady
-                        ? 'bg-gradient-to-r from-[#ff6a00] to-[#ffd60a]'
-                        : 'bg-[#f2b72c]'
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(0, hud.homeSuperEnergy ?? 0))}%` }}
-                  />
-                </div>
-                <span className="font-mono-num text-[10px] font-bold text-[#ffe08a] min-w-[28px] text-right">
-                  {hud.homeSuperReady ? 'FULL' : `${hud.homeSuperEnergy ?? 0}%`}
-                </span>
-              </div>
-              {hud.isLocalVersus && (
-                <div
-                  className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
-                    hud.awaySuperReady ? 'border-[#ffd60a]' : 'border-[#38bdf8]/35'
-                  }`}
-                >
-                  <span className="font-display font-bold text-[10px] tracking-wider text-[#38bdf8] uppercase">
-                    P2
-                  </span>
-                  <div className="w-20 sm:w-24 h-1.5 rounded-full bg-white/15 overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        hud.awaySuperReady
-                          ? 'bg-gradient-to-r from-[#38bdf8] to-[#ffd60a]'
-                          : 'bg-[#38bdf8]'
-                      }`}
-                      style={{ width: `${Math.min(100, Math.max(0, hud.awaySuperEnergy ?? 0))}%` }}
-                    />
-                  </div>
-                  <span className="font-mono-num text-[10px] font-bold text-[#bae6fd] min-w-[28px] text-right">
-                    {hud.awaySuperReady ? 'FULL' : `${hud.awaySuperEnergy ?? 0}%`}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Center Goal Celebration Banner */}
           {hud.phase === 'goal' && (
             <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center animate-goal-banner">
@@ -1670,6 +1668,7 @@ export default function App() {
                 </>
               )}
             </div>
+            <SuperEnergyMeters hud={hud} />
           </div>
 
           {/* Lightweight Action Power Indicator (zero backdrop-blur, shown only while charging) */}

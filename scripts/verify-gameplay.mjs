@@ -35,6 +35,11 @@ import {
   stepFastShotState,
 } from '../src/game/specialShots.mjs';
 import {
+  getPowerShotImpactProgress,
+  getPowerShotKeeperTargetX,
+  matchesPowerShotGoal,
+} from '../src/game/powerShotImpact.mjs';
+import {
   DEFAULT_CAMERA_SETTINGS,
   dampCameraValue,
   getTargetCameraFov,
@@ -1045,7 +1050,7 @@ test('Sprint 3I: First touch rewards clean face-on and in-stride traps and scale
 
   // Zero-alloc & single centralized clearPassState() teardown (no dangling activePass on >23 m/s deflection)
   const engineSrc = read('src/game/engine.ts');
-  assert.ok(engineSrc.includes('computeFirstTouch(\n      _firstTouchOut,'));
+  assert.match(engineSrc, /computeFirstTouch\s*\(\s*_firstTouchOut\s*,/);
   assert.equal((engineSrc.match(/this\.activePass = null;/g) || []).length, 1);
 });
 
@@ -2963,6 +2968,33 @@ test('Sprint 3T: Super Striker Shot eligibility, GK bypass isolation, fireball c
   assert.ok(touchSrc.includes('superShotReady') && touchSrc.includes('onSuperShot'));
   assert.ok(appSrc.includes('Super Striker:') && appSrc.includes('hud.homeSuperEnergy') && appSrc.includes('hud.awaySuperEnergy'));
   assert.ok(appSrc.includes('SUPER STRIKER') || appSrc.includes('Super Striker'));
+});
+
+test('Power-shot goals knock the defending keeper through the correct net in both team directions', () => {
+  const active = { active: true, team: 'home', shotId: 17 };
+  assert.equal(matchesPowerShotGoal(active, 'home', 17), true);
+  assert.equal(matchesPowerShotGoal(active, 'away', 17), false);
+  assert.equal(matchesPowerShotGoal(active, 'home', 18), false);
+  assert.equal(matchesPowerShotGoal({ ...active, active: false }, 'home', 17), false);
+
+  const homeGoalTarget = getPowerShotKeeperTargetX(40, 2.05, 'home');
+  const awayGoalTarget = getPowerShotKeeperTargetX(40, 2.05, 'away');
+  assert.ok(homeGoalTarget > 42.75, 'Home attack sends away keeper behind the right net');
+  assert.ok(awayGoalTarget < -42.75, 'Away attack sends home keeper behind the left net');
+  assert.ok(getPowerShotImpactProgress(0.36, 0.72) > 0.85, 'Impact travels decisively during goal replay');
+  assert.equal(getPowerShotImpactProgress(0, 0.72), 1);
+
+  const engineSrc = read('src/game/engine.ts');
+  assert.ok(engineSrc.includes('this.activePowerGoalShot.active = isPower || isSuper;'));
+  assert.ok(engineSrc.includes('matchesPowerShotGoal('));
+  assert.ok(engineSrc.includes('if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);'));
+  assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(dt);'));
+  assert.ok(engineSrc.includes('this.localVersus.enabled'), 'Shared team shot path keeps Local Versus support');
+
+  const appSrc = read('src/App.tsx');
+  assert.ok(appSrc.indexOf('Bottom AI Commentary & Controls Strip') < appSrc.indexOf('<SuperEnergyMeters hud={hud} />'));
+  assert.ok(appSrc.includes('hud.isLocalVersus ? \'P1\' : \'SUPER\''));
+  assert.ok(appSrc.includes('uppercase">P2</span>'));
 });
 
 console.log(`\nALL ${passed} GAMEPLAY REGRESSION TESTS PASSED.`);

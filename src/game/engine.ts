@@ -140,6 +140,11 @@ import {
   shouldBypassKeeperForSuperShot,
   stepFastShotState,
 } from './specialShots.mjs';
+import {
+  getPowerShotImpactProgress,
+  getPowerShotKeeperTargetX,
+  matchesPowerShotGoal,
+} from './powerShotImpact.mjs';
 
 export interface EngineCallbacks {
   onHUDUpdate: (hud: LiveHUDState) => void;
@@ -221,6 +226,10 @@ interface SimPlayer {
   gkRecoveryDuration: number;
   gkDiveType: string;
   keeperHoldTimer: number;
+  powerShotKnockbackTimer: number;
+  powerShotKnockbackDuration: number;
+  powerShotKnockbackStartX: number;
+  powerShotKnockbackDirection: -1 | 1;
   lastEvalShotId: number;
   receiverState: ReceiverState;
   receiveAssistTimer: number;
@@ -664,6 +673,11 @@ export class StreetFootballEngine {
     shotId: 0,
     timer: 0,
     maxTimer: SUPER_SHOT_MAX_DURATION,
+  };
+  private activePowerGoalShot = {
+    active: false,
+    team: 'home' as 'home' | 'away',
+    shotId: 0,
   };
   private superTrailAccum = 0;
   private lastSkillEnergyTimeHome = -999;
@@ -1133,6 +1147,10 @@ export class StreetFootballEngine {
         gkRecoveryDuration: 0,
         gkDiveType: 'none',
         keeperHoldTimer: 0,
+        powerShotKnockbackTimer: 0,
+        powerShotKnockbackDuration: 0.72,
+        powerShotKnockbackStartX: homeX,
+        powerShotKnockbackDirection: 1,
         lastEvalShotId: -1,
         receiverState: 'normal',
         receiveAssistTimer: 0,
@@ -1455,6 +1473,7 @@ export class StreetFootballEngine {
     this.prevBy = this.ballRadius;
     this.prevBz = 0;
     this.activeShotId = 0;
+    this.activePowerGoalShot.active = false;
     this.clearActiveSuperShot();
     resetFastShotState(this.homeFastShot);
     resetFastShotState(this.awayFastShot);
@@ -1514,6 +1533,8 @@ export class StreetFootballEngine {
       p.gkRecoveryDuration = 0;
       p.gkDiveType = 'none';
       p.keeperHoldTimer = 0;
+      p.powerShotKnockbackTimer = 0;
+      p.powerShotKnockbackStartX = p.x;
       p.lastEvalShotId = -1;
       p.receiverState = 'normal';
       p.receiveAssistTimer = 0;
@@ -1830,6 +1851,7 @@ export class StreetFootballEngine {
       });
       this.updateCrowd(dt, true);
       this.updateVisuals(dt);
+      this.updatePowerShotKeeperKnockback(dt);
       this.updateCamera(dt);
       if (this.phaseTimer <= 0) {
         if (this.timeRemaining <= 0) {
@@ -3513,6 +3535,9 @@ export class StreetFootballEngine {
     this.clearPassState();
     this.clearActiveSuperShot();
     this.activeShotId = this.nextShotId++;
+    this.activePowerGoalShot.active = isPower || isSuper;
+    this.activePowerGoalShot.team = shooter.team;
+    this.activePowerGoalShot.shotId = this.activeShotId;
     if (isSuper) {
       this.activeSuperShot.active = true;
       this.activeSuperShot.team = shooter.team;
@@ -5549,17 +5574,63 @@ export class StreetFootballEngine {
     }
   }
 
+  private startPowerShotKeeperKnockback(scoringTeam: 'home' | 'away') {
+    const keeperTeam = scoringTeam === 'home' ? 'away' : 'home';
+    const direction: -1 | 1 = scoringTeam === 'home' ? 1 : -1;
+    for (let i = 0; i < this.players.length; i++) {
+      const keeper = this.players[i];
+      if (keeper.team !== keeperTeam || keeper.role !== 'keeper') continue;
+      keeper.powerShotKnockbackTimer = keeper.powerShotKnockbackDuration;
+      keeper.powerShotKnockbackStartX = keeper.x;
+      keeper.powerShotKnockbackDirection = direction;
+      break;
+    }
+  }
+
+  private updatePowerShotKeeperKnockback(dt: number) {
+    for (let i = 0; i < this.players.length; i++) {
+      const keeper = this.players[i];
+      if (keeper.role !== 'keeper' || keeper.powerShotKnockbackTimer <= 0) continue;
+      keeper.powerShotKnockbackTimer = Math.max(0, keeper.powerShotKnockbackTimer - dt);
+      const progress = getPowerShotImpactProgress(
+        keeper.powerShotKnockbackTimer,
+        keeper.powerShotKnockbackDuration,
+      );
+      const targetX = getPowerShotKeeperTargetX(this.halfW, this.goalDepth, this.goalTeam ?? 'home');
+      keeper.x = keeper.powerShotKnockbackStartX + (targetX - keeper.powerShotKnockbackStartX) * progress;
+      keeper.rig.root.position.x = keeper.x;
+
+      const tumble = Math.sin(progress * Math.PI);
+      keeper.rig.body.rotation.x = -0.78 * progress;
+      keeper.rig.body.rotation.z = keeper.powerShotKnockbackDirection * 1.15 * tumble;
+      keeper.rig.body.position.y = Math.max(0.06, tumble * 0.72);
+      keeper.rig.leftArmPivot.rotation.x = -2.65;
+      keeper.rig.rightArmPivot.rotation.x = -2.65;
+      keeper.rig.leftArmPivot.rotation.z = -keeper.powerShotKnockbackDirection * 0.48 * tumble;
+      keeper.rig.rightArmPivot.rotation.z = keeper.powerShotKnockbackDirection * 0.48 * tumble;
+      keeper.rig.leftLegPivot.rotation.x = 0.55 * tumble;
+      keeper.rig.rightLegPivot.rotation.x = -0.55 * tumble;
+    }
+  }
+
   private registerGoal(scoringTeam: 'home' | 'away') {
+    const wasPowerShotGoal = matchesPowerShotGoal(
+      this.activePowerGoalShot,
+      scoringTeam,
+      this.activeShotId,
+    );
     const wasSuperGoal = this.activeSuperShot.active && this.activeSuperShot.team === scoringTeam;
+    this.activePowerGoalShot.active = false;
     this.clearActiveSuperShot();
     this.phase = 'goal';
     this.phaseTimer = 2.4;
     this.goalTeam = scoringTeam;
+    if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);
     this.awardTeamSuperEnergy(scoringTeam, 'goalScored');
     if (scoringTeam === 'home') {
       this.recordPendingShotOnTarget(false);
       this.scoreHome++;
-      this.netBulgeRight = wasSuperGoal ? 0.65 : 0.55;
+      this.netBulgeRight = wasPowerShotGoal ? 0.95 : 0.55;
       if (this.lastTouchPlayer?.isHero) {
         this.playerGoals++;
       } else if (this.assistCandidate?.isHero && this.assistCandidate.team === 'home') {
@@ -5568,14 +5639,20 @@ export class StreetFootballEngine {
       this.goalScorer = this.lastTouchPlayer?.team === 'home' ? this.lastTouchPlayer.name : this.config.profile.name;
       this.goalDetail = wasSuperGoal
         ? 'SUPER STRIKER FIREBALL!'
+        : wasPowerShotGoal
+          ? 'POWER SHOT THROUGH THE NET!'
         : this.trickStreak > 0
           ? 'Street skill combo finish!'
           : 'Thunderbolt under the lights!';
     } else {
       this.scoreAway++;
-      this.netBulgeLeft = wasSuperGoal ? 0.65 : 0.55;
+      this.netBulgeLeft = wasPowerShotGoal ? 0.95 : 0.55;
       this.goalScorer = this.lastTouchPlayer?.team === 'away' ? this.lastTouchPlayer.name : this.config.awayClub.shortName;
-      this.goalDetail = wasSuperGoal ? 'SUPER STRIKER FIREBALL!' : `${this.config.awayClub.name} strike back`;
+      this.goalDetail = wasSuperGoal
+        ? 'SUPER STRIKER FIREBALL!'
+        : wasPowerShotGoal
+          ? 'POWER SHOT THROUGH THE NET!'
+          : `${this.config.awayClub.name} strike back`;
       this.trickStreak = 0;
     }
     this.pendingHomeShot = null;
@@ -5587,14 +5664,14 @@ export class StreetFootballEngine {
       Math.max(1, Math.round(((this.matchDuration - this.timeRemaining) / this.matchDuration) * 90)),
     );
 
-    this.hitstopTimer = wasSuperGoal ? 0.065 : 0.055;
-    this.shakeIntensity = wasSuperGoal ? 0.72 : 0.65;
+    this.hitstopTimer = wasPowerShotGoal ? 0.065 : 0.055;
+    this.shakeIntensity = wasPowerShotGoal ? 0.72 : 0.65;
     soundEngine.crowdGoalRoar();
     soundEngine.whistle('short');
 
-    // Huge golden celebration burst (+ fireball impact burst on Super Striker Goal!)
+    // Huge golden celebration burst, with an enhanced impact burst for power-shot goals.
     const gx = scoringTeam === 'home' ? this.halfW : -this.halfW;
-    if (wasSuperGoal) {
+    if (wasPowerShotGoal) {
       const fbScale = this.graphicsConfig.profile === 'low' ? 0.6 : 1.0;
       this.spawnParticles(gx, Math.max(0.8, this.by), this.bz, Math.round(28 * fbScale), _fireOrange, 10.5, 0.95);
       this.spawnParticles(gx, Math.max(1.0, this.by), this.bz, Math.round(18 * fbScale), _fireYellow, 8.5, 0.8);
