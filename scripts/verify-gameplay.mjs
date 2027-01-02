@@ -35,6 +35,8 @@ import {
   stepFastShotState,
 } from '../src/game/specialShots.mjs';
 import {
+  SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS,
+  SUPER_SHOT_IMPACT_TIME_SCALE,
   getPowerShotImpactProgress,
   getPowerShotImpactFov,
   getPowerShotKeeperTargetX,
@@ -2968,7 +2970,14 @@ test('Sprint 3T: Super Striker Shot eligibility, GK bypass isolation, fireball c
   assert.ok(engineSrc.includes("if (code === 'KeyV')"));
   assert.ok(lvSrc.includes('superShotPressed'));
   assert.ok(touchSrc.includes('superShotReady') && touchSrc.includes('onSuperShot'));
-  assert.ok(appSrc.includes('Super Striker:') && appSrc.includes('hud.homeSuperEnergy') && appSrc.includes('hud.awaySuperEnergy'));
+  assert.ok(appSrc.includes('Arcade Mode:') && appSrc.includes('hud.homeSuperEnergy') && appSrc.includes('hud.awaySuperEnergy'));
+  assert.ok(appSrc.includes("handleMatchPrefsChange('arcadeModeEnabled'"));
+  assert.ok(engineSrc.includes('private arcadeModeEnabled = true;'));
+  assert.ok(engineSrc.includes('this.arcadeModeEnabled && shootHeld') && engineSrc.includes('this.arcadeModeEnabled && !isPowerShot'));
+  assert.ok(engineSrc.includes('if (!this.arcadeModeEnabled || !this.isHumanControlledTeam(team)) return false;'));
+  const storageSrc = read('src/game/storage.ts');
+  assert.ok(storageSrc.includes('arcadeModeEnabled: typeof parsed.arcadeModeEnabled'));
+  assert.ok(storageSrc.includes('parsed.superShotsEnabled'), 'Existing offline toggle preferences migrate to Arcade Mode');
   assert.ok(appSrc.includes('SUPER STRIKER') || appSrc.includes('Super Striker'));
 });
 
@@ -2985,14 +2994,16 @@ test('Power-shot goals knock the defending keeper through the correct net in bot
   assert.ok(awayGoalTarget < -42.75, 'Away attack sends home keeper behind the left net');
   assert.ok(getPowerShotImpactProgress(0.36, 0.72) > 0.85, 'Impact travels decisively during goal replay');
   assert.equal(getPowerShotImpactProgress(0, 0.72), 1);
+  assert.equal(SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS, 1.15, 'Keeper contact replay lasts longer');
+  assert.equal(SUPER_SHOT_IMPACT_TIME_SCALE, 0.16, 'Keeper contact uses slower simulation time');
   assert.equal(getPowerShotImpactFov(48, 0), 48, 'Normal field of view is preserved without impact zoom');
-  assert.equal(getPowerShotImpactFov(48, 1), 31, 'Impact camera tightens the field of view');
+  assert.equal(getPowerShotImpactFov(48, 1), 27, 'Impact camera zooms in further');
   assert.equal(getPowerShotImpactFov(30, 1), 25, 'Impact zoom keeps the camera FOV in a safe range');
   assert.ok(getSweptKeeperContactT(-2, 0.95, 0, 2, 0.95, 0, 0, 0.95, 0) >= 0);
   assert.equal(getSweptKeeperContactT(-2, 2.8, 0, 2, 2.8, 0, 0, 0.95, 0), -1);
 
   const engineSrc = read('src/game/engine.ts');
-  assert.ok(engineSrc.includes('this.activePowerGoalShot.active = isPower || isSuper;'));
+  assert.ok(engineSrc.includes('this.activePowerGoalShot.active = this.arcadeModeEnabled && (isPower || isSuper);'));
   assert.ok(engineSrc.includes('matchesPowerShotGoal('));
   assert.ok(engineSrc.includes('if (wasPowerShotGoal) this.startPowerShotKeeperKnockback(scoringTeam);'));
   assert.ok(engineSrc.includes('this.updatePowerShotKeeperKnockback(dt);'));

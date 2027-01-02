@@ -177,7 +177,7 @@ export interface EngineConfig {
   selectedHeroId?: string;
   localVersus?: LocalVersusConfig;
   matchDurationSec?: number;
-  superShotsEnabled?: boolean;
+  arcadeModeEnabled?: boolean;
 }
 
 type PlayerRole = 'keeper' | 'defender' | 'midfielder' | 'striker';
@@ -670,7 +670,7 @@ export class StreetFootballEngine {
     slidePressed: false,
     superShotPressed: false,
   };
-  private superShotsEnabled = true;
+  private arcadeModeEnabled = true;
   private homeSuperEnergy = 0;
   private awaySuperEnergy = 0;
   private activeSuperShot = {
@@ -997,7 +997,7 @@ export class StreetFootballEngine {
     this.goalHeight = pitchDims.goalHeight;
     this.goalDepth = pitchDims.goalDepth;
     this.matchDuration = normalizeMatchDuration(config.matchDurationSec, pitchDims.matchDuration);
-    this.superShotsEnabled = config.superShotsEnabled !== false;
+    this.arcadeModeEnabled = config.arcadeModeEnabled !== false;
 
     // Keep shadow frustum & floodlight pools covering the full active pitch
     if (this.keyLight) {
@@ -2586,7 +2586,7 @@ export class StreetFootballEngine {
     let charge = team === 'away' ? this.awayShotCharge : this.shotCharge;
     const wasHeld = team === 'away' ? this.awayWasShootHeld : this.wasShootHeld;
     if (hasBall) {
-      if (fastState.pendingTapTimer > 0 && !(shootHeld && !wasHeld)) {
+      if (this.arcadeModeEnabled && fastState.pendingTapTimer > 0 && !(shootHeld && !wasHeld)) {
         fastState.pendingTapTimer -= dt;
         if (fastState.pendingTapTimer <= 0) {
           const pCharge = fastState.pendingTapCharge;
@@ -2605,7 +2605,7 @@ export class StreetFootballEngine {
         charge = 0;
         fastState.pendingFast = false;
         fastState.pendingTapTimer = 0;
-      } else if (shootHeld && !wasHeld && !isPowerShot && !isChipShot && !isFinesseShot && registerShootPressForFastShot(fastState, this.elapsedTotal)) {
+      } else if (this.arcadeModeEnabled && shootHeld && !wasHeld && !isPowerShot && !isChipShot && !isFinesseShot && registerShootPressForFastShot(fastState, this.elapsedTotal)) {
         this.performShot(hero, FAST_SHOT_CHARGE_EQUIV, mx, mz, false, false, false, true, false);
         fastState.pendingFast = false;
         charge = 0;
@@ -2615,7 +2615,7 @@ export class StreetFootballEngine {
           charge = Math.min(1, seed + dt * 1.45);
         }
       } else if (wasHeld && charge >= 0.02) {
-        if (!isPowerShot && !isChipShot && !isFinesseShot && charge < 0.021 + FAST_SHOT_TAP_HOLD_MAX * 1.45 && fastState.cooldown <= 0) {
+        if (this.arcadeModeEnabled && !isPowerShot && !isChipShot && !isFinesseShot && charge < 0.021 + FAST_SHOT_TAP_HOLD_MAX * 1.45 && fastState.cooldown <= 0) {
           fastState.pendingTapTimer = FAST_SHOT_PENDING_RELEASE_SEC;
           fastState.pendingTapCharge = charge;
           fastState.pendingMx = mx;
@@ -2929,7 +2929,7 @@ export class StreetFootballEngine {
 
     // SHOOT (charge while held, fire on release; double-tap = Fast Shot; LB+RB+B or KeyV/SUPER = Super Shot when full) OR DEFENSIVE TACKLE / SLIDE
     if (hasBall) {
-      if (this.homeFastShot.pendingTapTimer > 0 && !(shootHeld && !this.wasShootHeld)) {
+      if (this.arcadeModeEnabled && this.homeFastShot.pendingTapTimer > 0 && !(shootHeld && !this.wasShootHeld)) {
         this.homeFastShot.pendingTapTimer -= dt;
         if (this.homeFastShot.pendingTapTimer <= 0) {
           const pCharge = this.homeFastShot.pendingTapCharge;
@@ -2948,7 +2948,7 @@ export class StreetFootballEngine {
         this.shotCharge = 0;
         this.homeFastShot.pendingFast = false;
         this.homeFastShot.pendingTapTimer = 0;
-      } else if (shootHeld && !this.wasShootHeld && !isPowerShot && !isChipShot && !isFinesseShot && registerShootPressForFastShot(this.homeFastShot, this.elapsedTotal)) {
+      } else if (this.arcadeModeEnabled && shootHeld && !this.wasShootHeld && !isPowerShot && !isChipShot && !isFinesseShot && registerShootPressForFastShot(this.homeFastShot, this.elapsedTotal)) {
         this.performShot(hero, FAST_SHOT_CHARGE_EQUIV, mx, mz, false, false, false, true, false);
         this.homeFastShot.pendingFast = false;
         this.shotCharge = 0;
@@ -2958,7 +2958,7 @@ export class StreetFootballEngine {
           this.shotCharge = Math.min(1, seed + dt * 1.45);
         }
       } else if (this.wasShootHeld && this.shotCharge >= 0.02) {
-        if (!isPowerShot && !isChipShot && !isFinesseShot && this.shotCharge < 0.021 + FAST_SHOT_TAP_HOLD_MAX * 1.45 && this.homeFastShot.cooldown <= 0) {
+        if (this.arcadeModeEnabled && !isPowerShot && !isChipShot && !isFinesseShot && this.shotCharge < 0.021 + FAST_SHOT_TAP_HOLD_MAX * 1.45 && this.homeFastShot.cooldown <= 0) {
           this.homeFastShot.pendingTapTimer = FAST_SHOT_PENDING_RELEASE_SEC;
           this.homeFastShot.pendingTapCharge = this.shotCharge;
           this.homeFastShot.pendingMx = mx;
@@ -3381,7 +3381,7 @@ export class StreetFootballEngine {
   }
 
   private awardTeamSuperEnergy(team: 'home' | 'away', eventType: 'groundPass' | 'throughPass' | 'skillMove' | 'standingTackle' | 'slideTackle' | 'goalScored') {
-    if (!this.superShotsEnabled || !this.isHumanControlledTeam(team)) return;
+    if (!this.arcadeModeEnabled || !this.isHumanControlledTeam(team)) return;
     const reward = getSuperEnergyReward(eventType);
     if (reward <= 0) return;
     if (team === 'away') {
@@ -3392,7 +3392,7 @@ export class StreetFootballEngine {
   }
 
   private isSuperShotReadyForTeam(team: 'home' | 'away'): boolean {
-    if (!this.superShotsEnabled || !this.isHumanControlledTeam(team)) return false;
+    if (!this.arcadeModeEnabled || !this.isHumanControlledTeam(team)) return false;
     const energy = team === 'away' ? this.awaySuperEnergy : this.homeSuperEnergy;
     return energy >= SUPER_ENERGY_MAX;
   }
@@ -3433,7 +3433,7 @@ export class StreetFootballEngine {
     const aimDotGoal = aimX * goalDirX + aimZ * goalDirZ;
 
     const eligible = canActivateSuperShot({
-      enabled: this.superShotsEnabled && this.isHumanControlledTeam(team),
+      enabled: this.arcadeModeEnabled && this.isHumanControlledTeam(team),
       energy,
       hasBall: this.owner === shooter,
       isControlled,
@@ -3564,7 +3564,8 @@ export class StreetFootballEngine {
     this.clearPassState();
     this.clearActiveSuperShot();
     this.activeShotId = this.nextShotId++;
-    this.activePowerGoalShot.active = isPower || isSuper;
+    // Cinematic goalkeeper knockback belongs to Arcade Mode; ordinary power shots remain core gameplay.
+    this.activePowerGoalShot.active = this.arcadeModeEnabled && (isPower || isSuper);
     this.activePowerGoalShot.team = shooter.team;
     this.activePowerGoalShot.shotId = this.activeShotId;
     if (isSuper) {
@@ -6255,7 +6256,7 @@ export class StreetFootballEngine {
       chargeValue: this.shotCharge > 0 ? this.shotCharge : (this.homePassCharge.activeType ? this.homePassCharge.charge : 0),
       awayChargeAction: this.awayShotCharge > 0 ? (this.awayChargeAction || 'SHOOT') : (this.awayPassCharge.activeType ? this.awayChargeAction : ''),
       awayChargeValue: this.awayShotCharge > 0 ? this.awayShotCharge : (this.awayPassCharge.activeType ? this.awayPassCharge.charge : 0),
-      superShotsEnabled: this.superShotsEnabled,
+      arcadeModeEnabled: this.arcadeModeEnabled,
       homeSuperEnergy: Math.round(this.homeSuperEnergy),
       awaySuperEnergy: Math.round(this.awaySuperEnergy),
       homeSuperReady: this.isSuperShotReadyForTeam('home'),

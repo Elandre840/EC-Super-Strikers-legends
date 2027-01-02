@@ -35,22 +35,25 @@ const KEYS = {
 
 export interface MatchPreferences {
   matchDurationSec: number;
-  superShotsEnabled: boolean;
+  arcadeModeEnabled: boolean;
 }
 
 export const DEFAULT_MATCH_PREFERENCES: MatchPreferences = {
   matchDurationSec: DEFAULT_MATCH_DURATION_SEC,
-  superShotsEnabled: true,
+  arcadeModeEnabled: true,
 };
 
 export function loadMatchPreferences(): MatchPreferences {
   try {
     const raw = localStorage.getItem(KEYS.matchPrefs);
     if (!raw) return { ...DEFAULT_MATCH_PREFERENCES };
-    const parsed = JSON.parse(raw) as Partial<MatchPreferences>;
+    const parsed = JSON.parse(raw) as Partial<MatchPreferences> & { superShotsEnabled?: boolean };
     return {
       matchDurationSec: normalizeMatchDuration(parsed.matchDurationSec, DEFAULT_MATCH_DURATION_SEC),
-      superShotsEnabled: typeof parsed.superShotsEnabled === 'boolean' ? parsed.superShotsEnabled : true,
+      // Read the previous field so existing offline preferences keep their choice.
+      arcadeModeEnabled: typeof parsed.arcadeModeEnabled === 'boolean'
+        ? parsed.arcadeModeEnabled
+        : typeof parsed.superShotsEnabled === 'boolean' ? parsed.superShotsEnabled : true,
     };
   } catch {
     return { ...DEFAULT_MATCH_PREFERENCES };
@@ -60,7 +63,7 @@ export function loadMatchPreferences(): MatchPreferences {
 export function saveMatchPreferences(prefs: MatchPreferences): MatchPreferences {
   const normalized: MatchPreferences = {
     matchDurationSec: normalizeMatchDuration(prefs.matchDurationSec, DEFAULT_MATCH_DURATION_SEC),
-    superShotsEnabled: Boolean(prefs.superShotsEnabled),
+    arcadeModeEnabled: Boolean(prefs.arcadeModeEnabled),
   };
   try {
     localStorage.setItem(KEYS.matchPrefs, JSON.stringify(normalized));

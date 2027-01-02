@@ -103,9 +103,9 @@ const INITIAL_HUD: LiveHUDState = {
 };
 
 function SuperEnergyMeters({ hud }: { hud: LiveHUDState }) {
-  if (hud.superShotsEnabled === false || hud.phase === 'attract' || hud.phase === 'fulltime') return null;
+  if (hud.arcadeModeEnabled === false || hud.phase === 'attract' || hud.phase === 'fulltime') return null;
   return (
-    <div aria-label="Super Striker energy" className="pointer-events-none flex items-center justify-center gap-3 px-4">
+    <div aria-label="Arcade energy" className="pointer-events-none flex items-center justify-center gap-3 px-4">
       <div
         className={`flex items-center gap-2 rounded-full bg-[#090b0f]/86 border px-2.5 py-1 ${
           hud.homeSuperReady ? 'border-[#ffd60a]' : 'border-[#f2b72c]/35'
@@ -434,7 +434,7 @@ export default function App() {
         selectedSquad: activeSquadPlayers,
         selectedHeroId: activeHeroPlayer.id,
         matchDurationSec: matchPrefs.matchDurationSec,
-        superShotsEnabled: matchPrefs.superShotsEnabled,
+        arcadeModeEnabled: matchPrefs.arcadeModeEnabled,
       },
       {
         onHUDUpdate: (nextHud) => setHud(nextHud),
@@ -539,7 +539,7 @@ export default function App() {
       selectedHeroId: activeHeroPlayer.id,
       localVersus: DEFAULT_LOCAL_VERSUS_CONFIG,
       matchDurationSec: matchPrefs.matchDurationSec,
-      superShotsEnabled: matchPrefs.superShotsEnabled,
+      arcadeModeEnabled: matchPrefs.arcadeModeEnabled,
     });
   };
 
@@ -594,7 +594,7 @@ export default function App() {
       selectedHeroId: activeHeroPlayer.id,
       localVersus: normalized,
       matchDurationSec: matchPrefs.matchDurationSec,
-      superShotsEnabled: matchPrefs.superShotsEnabled,
+      arcadeModeEnabled: matchPrefs.arcadeModeEnabled,
     });
   };
 
@@ -867,14 +867,14 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleMatchPrefsChange('superShotsEnabled', !matchPrefs.superShotsEnabled)}
+                          onClick={() => handleMatchPrefsChange('arcadeModeEnabled', !matchPrefs.arcadeModeEnabled)}
                           className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] tracking-wide cursor-pointer whitespace-nowrap transition-colors ${
-                            matchPrefs.superShotsEnabled
+                            matchPrefs.arcadeModeEnabled
                               ? 'bg-[#ff6a00]/20 border-[#ff6a00]/70 text-[#ffd60a]'
                               : 'bg-[#090b0f] border-white/15 text-[#707787]'
                           }`}
                         >
-                          Super Striker: {matchPrefs.superShotsEnabled ? 'ON' : 'OFF'}
+                          Arcade Mode: {matchPrefs.arcadeModeEnabled ? 'ON' : 'OFF'}
                         </button>
                       </div>
                     </div>
@@ -1303,14 +1303,14 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleMatchPrefsChange('superShotsEnabled', !matchPrefs.superShotsEnabled)}
+                    onClick={() => handleMatchPrefsChange('arcadeModeEnabled', !matchPrefs.arcadeModeEnabled)}
                     className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] tracking-wide cursor-pointer whitespace-nowrap transition-colors ${
-                      matchPrefs.superShotsEnabled
+                      matchPrefs.arcadeModeEnabled
                         ? 'bg-[#ff6a00]/20 border-[#ff6a00]/70 text-[#ffd60a]'
                         : 'bg-[#090b0f] border-white/15 text-[#707787]'
                     }`}
                   >
-                    Super Striker: {matchPrefs.superShotsEnabled ? 'ON' : 'OFF'}
+                    Arcade Mode: {matchPrefs.arcadeModeEnabled ? 'ON' : 'OFF'}
                   </button>
                 </div>
 
@@ -1760,7 +1760,7 @@ export default function App() {
               onTackle={() => engineRef.current?.triggerTouchAction('tackle')}
               onSlide={() => engineRef.current?.triggerTouchAction('slide')}
               superShotReady={
-                hud.superShotsEnabled !== false &&
+                hud.arcadeModeEnabled !== false &&
                 (hud.isLocalVersus && hud.touchTeam === 'away'
                   ? Boolean(hud.awaySuperReady)
                   : Boolean(hud.homeSuperReady))

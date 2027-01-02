@@ -201,7 +201,7 @@ export interface LiveHUDState {
   awayChargeValue?: number;
   awayStamina?: number;
   awayShotCharge?: number;
-  superShotsEnabled?: boolean;
+  arcadeModeEnabled?: boolean;
   homeSuperEnergy?: number;
   awaySuperEnergy?: number;
   homeSuperReady?: boolean;

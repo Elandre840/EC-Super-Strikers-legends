@@ -1,8 +1,8 @@
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 
 export const SUPER_SHOT_KEEPER_CONTACT_RADIUS = 0.92;
-export const SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS = 0.82;
-export const SUPER_SHOT_IMPACT_TIME_SCALE = 0.24;
+export const SUPER_SHOT_IMPACT_SLOW_MOTION_SECONDS = 1.15;
+export const SUPER_SHOT_IMPACT_TIME_SCALE = 0.16;
 
 export function matchesPowerShotGoal(activeShot, scoringTeam, activeShotId) {
   return Boolean(
@@ -25,7 +25,7 @@ export function getPowerShotImpactProgress(remaining, duration) {
 }
 
 export function getPowerShotImpactFov(baseFov, zoomAmount) {
-  return Math.max(25, baseFov - 17 * clamp01(zoomAmount));
+  return Math.max(25, baseFov - 21 * clamp01(zoomAmount));
 }
 
 export function getSweptKeeperContactT(
